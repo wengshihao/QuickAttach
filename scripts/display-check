@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ ${1:-} != --built ]]; then scripts/build --tools >&2; fi
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+swiftc -O -whole-module-optimization -D QA_BENCH -D QA_DISPLAY -I platforms/macos/Bridge -I .build/release -L target/release -lquick_bridge .build/release/Shared.o platforms/macos/App/*.swift research/DisplayBench.swift -o "$scratch/QA-Display"
+"$scratch/QA-Display" "$scratch"

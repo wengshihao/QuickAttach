@@ -1,0 +1,5 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+swiftc -O -I platforms/macos/Bridge -I .build/release -L target/release -lquick_bridge .build/release/Shared.o research/Layouts.swift -o .local/QA-Layouts
+.local/QA-Layouts .local/adaptive.json "$@"

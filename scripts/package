@@ -1,0 +1,54 @@
+#!/bin/bash
+# Free, local packaging. Never overwrite the app currently holding the user's
+# Accessibility grant. Only the app is signed, using the identity set at build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p dist .local
+if (( $# > 1 )); then echo "usage: scripts/package [path/to/QuickAttach.app]" >&2; exit 2; fi
+work=$(mktemp -d "$PWD/.local/pack.XXXXXXXX")
+mounted=0
+cleanup() {
+  if (( mounted )); then
+    hdiutil detach "$work/mount" >/dev/null || return
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+if (( $# == 0 )); then
+  scripts/build --candidate | tee "$work/build.log"
+  app=$(tail -1 "$work/build.log")
+else
+  app=$1
+fi
+scripts/release-check "$app"
+version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+arch=$(lipo -archs "$app/Contents/MacOS/QuickAttach")
+[[ "$arch" == "arm64" ]] || { echo "This installer currently targets Apple silicon." >&2; exit 2; }
+base="QuickAttach-$version-$arch"
+venv="$PWD/.local/dmg-tools"
+if [[ ! -x "$venv/bin/python" ]]; then python3 -m venv "$venv"; fi
+if ! cmp -s "$venv/requirements.txt" scripts/dmg-requirements.txt; then
+  "$venv/bin/python" -m pip install --disable-pip-version-check -r scripts/dmg-requirements.txt
+  cp scripts/dmg-requirements.txt "$venv/requirements.txt"
+fi
+swift scripts/DiskImage.swift "$work"
+"$venv/bin/python" scripts/dmg.py "$app" "$work/$base.dmg"
+hdiutil verify -quiet "$work/$base.dmg"
+mkdir "$work/mount"
+hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$work/$base.dmg"
+mounted=1
+[[ $(readlink "$work/mount/Applications") == "/Applications" ]]
+[[ -s "$work/mount/.DS_Store" && -s "$work/mount/.background.tiff" ]]
+verify_copy() {
+  scripts/release-check "$1"
+  diff -qr "$app/Contents" "$1/Contents"
+}
+verify_copy "$work/mount/QuickAttach.app"
+hdiutil detach "$work/mount" >/dev/null
+mounted=0
+ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$work/$base.zip"
+ditto -x -k "$work/$base.zip" "$work/unzipped"
+verify_copy "$work/unzipped/QuickAttach.app"
+(cd "$work" && shasum -a 256 "$base.dmg" "$base.zip" > "$base.sha256")
+mv "$work/$base.dmg" "$work/$base.zip" "$work/$base.sha256" dist/
+(cd dist && shasum -a 256 -c "$base.sha256")

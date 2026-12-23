@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; connect-src 'none'">
+<title>QuickAttach · 工程配对试跑</title>
+<style>
+:root{color-scheme:light dark;--a:light-dark(#126456,#8fd8c4)}
+body{font:16px/1.6 system-ui;background:light-dark(#f1f4f3,#151917);max-width:660px;margin:8vh auto;padding:16px;color:light-dark(#162b27,#f2fffa)}
+header{display:flex;justify-content:space-between;align-items:center}
+main{border-radius:24px;padding:32px;background:light-dark(white,#252d29);margin:20px 0}
+h1{font-size:29px;line-height:1.4;margin:10px 0 4px}
+b,output{color:var(--a)}button,.start{border:0;border-radius:10px;background:var(--a);color:light-dark(white,#102b20);padding:10px 20px;font:inherit;cursor:pointer}
+input{font:inherit}input[type=number]{width:70px}
+button:disabled{opacity:.4;cursor:default}
+output{display:block;min-height:32px;margin:18px 0}
+label{display:inline-block;margin:6px 12px 6px 0}
+small{opacity:.78}progress{width:100%;accent-color:var(--a)}
+</style>
+<header><b>QuickAttach　/　配对试跑</b><button id="save" disabled>导出已填记录</button></header>
+<main>
+<progress id="bar" value="0" max="120"></progress>
+<p id="condition"></p><h1 id="name"></h1>
+<p id="guide"></p>
+<input type="file" id="choose" aria-label="开始本轮，选取文件">
+<output aria-live="polite" id="status">点击选取文件时开始计时</output>
+<label>动作总数 <input id="actions" type="number" min="1" step="1" required></label>
+<label><input id="fallback" type="checkbox"> 回退到原生操作</label>
+<button id="next" disabled>记下本轮</button>
+</main>
+<small>只选 Picker 内的合成材料。每轮起点恢复为 Picker 列表视图，保留原生快捷方式。单击、快捷键、连续输入或一次拖放各计一次。计入重试和最终确认。超时 60 秒。首次授权另记。所有结果仅保留在本页内存，关闭前可导出，无网络请求。</small>
+<script>
+const plan=/*SCHEDULE*/, el=id=>document.getElementById(id), file=el('choose')
+const fields=['task','pair','set','order','route','outcome','seconds','actions','first_wrong','corrections','fallback']
+const titles={download:'下载',export:'导出','same-name':'同名版本','not-latest':'非最新文件','default-dir':'默认目录',missing:'候选缺失'}
+let i=0,begin=null,timer,trial,finished,nonce=0
+function say(text){el('status').textContent=text}
+function render(){
+  begin=null;finished=false;trial=plan[i];nonce++
+  el('next').disabled=true;el('actions').value='';el('fallback').checked=false
+  file.value='';file.disabled=!trial;el('bar').value=i
+  el('condition').textContent=trial?[i+1+' / 120',titles[trial.task],'第 '+trial.pair+' 对',trial.set].join('　·　'):'所有轮次已完成'
+  el('name').textContent=trial?'Picker / '+trial.target:'请导出 CSV'
+  el('guide').textContent=!trial?'':trial.route==='qa'?'QuickAttach 组。在设置恢复 Picker，可自行回退。':'原生组。在设置暂停 Picker，使用系统最快路径。'
+  say(trial?'选择文件时开始计时':'本页不保存历史')
+}
+function finish(outcome,end){
+  if(finished)return
+  finished=true;nonce++;clearTimeout(timer)
+  const elapsed=(end-begin)/1000
+  trial.outcome=elapsed>=60?'timeout':outcome
+  trial.seconds=trial.outcome==='timeout'?60:Math.max(.001,Math.floor(elapsed*1000)/1000)
+  file.disabled=true;el('next').disabled=false
+  say(({ok:'内容吻合',cancel:'已取消',timeout:'已超时',failed:'读取失败'})[trial.outcome]+'　·　'+trial.seconds+' 秒，请记录动作数')
+}
+file.onclick=e=>{
+  if(!e.isTrusted||finished){e.preventDefault();return}
+  if(begin===null){
+    begin=performance.now();trial.first_wrong=0;trial.corrections=0
+    timer=setTimeout(()=>finish('timeout',begin+60000),60000)
+  }else trial.corrections++
+  file.value=''
+}
+file.oncancel=()=>{if(begin!==null)finish('cancel',performance.now())}
+file.onchange=async()=>{
+  if(begin===null||finished)return
+  const end=performance.now(),rev=++nonce,f=file.files[0]
+  if(!f){finish('failed',end);return}
+  if(f.size>65536||!plan.some(x=>x.target.split('/').pop()===f.name)){
+    trial.first_wrong=1;say('并非目标样例，请重试，计时继续');return
+  }
+  file.disabled=true
+  try{
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('')
+    if(finished||nonce!==rev)return
+    if(hash===trial.digest||end-begin>=60000)finish('ok',end)
+    else{trial.first_wrong=1;file.disabled=false;say('内容不符，请重试，计时继续')}
+  }catch{if(nonce===rev)finish('failed',end)}
+}
+el('next').onclick=()=>{
+  if(!finished||!el('actions').reportValidity())return
+  trial.actions=el('actions').valueAsNumber;trial.fallback=Number(el('fallback').checked)
+  el('save').disabled=false;i++;render()
+}
+el('save').onclick=()=>{
+  const csv=[fields.join(','),...plan.slice(0,i).map(row=>fields.map(k=>row[k]).join(','))].join('\r\n')
+  const a=document.createElement('a')
+  a.download='QuickAttach-trials.csv';a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}))
+  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+render()
+</script></html>

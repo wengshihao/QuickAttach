@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+scripts/fixtures
+cargo test --locked
+cargo build --release --locked
+scripts/swift-build release
+.build/release/SharedTests
+.build/release/FixtureHost "$PWD/fixtures/generated" --check-url
+python3 research/replay.py
+scripts/layouts --check
+python3 -B research/check.py

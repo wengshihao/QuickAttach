@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Refresh the bundled Rust license notices from the locked, fetched crates."""
+import collections
+import json
+import os
+from pathlib import Path
+import subprocess
+
+root = Path(__file__).resolve().parents[1]
+os.environ["PATH"] = str(Path.home() / ".cargo/bin") + os.pathsep + os.environ["PATH"]
+metadata = json.loads(subprocess.check_output(
+    ["cargo", "metadata", "--offline", "--locked", "--format-version", "1"], cwd=root))
+texts = collections.defaultdict(list)
+for package in sorted(metadata["packages"], key=lambda p: p["name"]):
+    if package["source"] is None:
+        continue
+    license_id = package["license"]
+    if license_id not in ("MIT", "MIT OR Apache-2.0", "Unlicense OR MIT",
+                          "(MIT OR Apache-2.0) AND Unicode-3.0"):
+        raise SystemExit(f"Review license for {package['name']} before packaging")
+    folder = Path(package["manifest_path"]).parent
+    files = ["LICENSE-MIT"]
+    if "Unicode-3.0" in license_id:
+        files.append("LICENSE-UNICODE")
+    for notice in files:
+        texts[(folder / notice).read_text().strip()].append(f"{package['name']} {package['version']}")
+content = "QuickAttach — Rust dependencies and build tools\n"
+for notice, packages in texts.items():
+    content += "\n" + "-" * 72 + "\n" + "\n".join(packages) + "\n\n" + notice + "\n"
+(root / "THIRD-PARTY-NOTICES.txt").write_text(content)

@@ -1,0 +1,20 @@
+#!/bin/bash
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+sw_vers
+uname -m
+xcode-select -p
+xcrun --sdk macosx --show-sdk-path
+xcrun --sdk macosx --show-sdk-version
+swift --version
+swift package --version
+if command -v rustup >/dev/null; then
+  rustup toolchain list
+  if rustup toolchain list | grep -q "^$(awk -F'"' '/channel/{print $2}' rust-toolchain.toml)-"; then
+    rustc -Vv
+    cargo -V
+    rustup target list --installed
+  else echo 'Missing pinned toolchain'; fi
+else command -v cargo && cargo -V; command -v rustc && rustc -Vv; fi
+security find-identity -v -p codesigning | tail -1
+for f in Cargo.lock Package.resolved; do [[ ! -f $f ]] || echo "found $f"; done

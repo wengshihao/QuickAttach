@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Deterministic offline PDF corpus. Never uses system documents."""
+import os, zlib, json, hashlib, struct, random, tempfile, sys
+from pathlib import Path
+base = Path(__file__).resolve().parents[1] / "fixtures"
+root = base / 'generated'
+seed = 721
+rng = random.Random(seed)
+
+def stream(data, options=''):
+    return f'<< {options} /Length {len(data)} >>\nstream\n'.encode()+data+b'\nendstream'
+
+def pdf(change=0, pages=20, noise=False, logo=False, scan=False, skew=False):
+    items=[b'<< /Type /Catalog /Pages 2 0 R >>', b'', b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+    kids=[]
+    for n in range(1,pages+1):
+        if scan:
+            pic=bytearray([255])*300*400
+            for y in range(50,300,16):
+                for x in range(20,210+(24 if change==n and y==98 else 0)):
+                    for t in range(4): pic[(y+t)*300+x]=60
+            items.append(stream(zlib.compress(pic),'/Type /XObject /Subtype /Image /Width 300 /Height 400 /BitsPerComponent 8 /ColorSpace /DeviceGray /Filter /FlateDecode'))
+            resources=f'/XObject << /Im {len(items)} 0 R >>'
+            commands='600 0 0 800 0 0 cm /Im Do'
+        else:
+            resources='/Font << /F 3 0 R >>'
+            price='18,680' if n==change else '18,080'
+            commands=f"""0.05 0.32 0.30 rg 42 705 {160 if logo and n==1 else 54} 54 re f
+BT /F 18 Tf 42 655 Td (NORTH   /   QUOTATION                                      {n:02}    /   20) Tj ET
+0.16 0.18 0.22 rg BT /F 34 Tf 42 550 Td (Materials & services) Tj ET
+BT /F 22 Tf 42 459 Td (Package {n:02}) Tj 325 0 Td (USD {price}) Tj ET
+0.75 g 42 438 510 1 re f 42 380 420 8 re f 42 352 395 8 re f 42 324 294 8 re f
+0.25 g 42 {36 if noise else 20} 510 {13 if noise and n==3 else 7} re f"""
+        items.append(stream(commands.encode()))
+        kids.append(str(len(items)+1)+' 0 R')
+        items.append(f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {580 if skew and n==2 else 600} 800] /Resources << {resources} >> /Contents {len(items)} 0 R >>'.encode())
+    items[1]=f'<< /Type /Pages /Count {pages} /Kids [{" ".join(kids)}] >>'.encode()
+    out=b'%PDF-1.4\n'
+    entries=[]
+    for i,item in enumerate(items,1):
+        entries.append(f'{len(out):010d} 00000 n \n')
+        out+=f'{i} 0 obj\n'.encode()+item+b'\nendobj\n'
+    return out+f'xref\n0 {len(items)+1}\n0000000000 65535 f \n{"".join(entries)}trailer\n<< /Size {len(items)+1} /Root 1 0 R >>\nstartxref\n{len(out)}\n%%EOF\n'.encode()
+
+def png():
+    def chunk(t,d): return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
+    rows=b''.join(b'\0'+b''.join(bytes([24+x//4,110+y//3,146]) for x in range(480)) for y in range(300))
+    return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',480,300,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b'')
+
+def put(folder, name, data, mtime=None):
+    folder.mkdir(parents=True,exist_ok=True)
+    dest=folder/name
+    if (not dest.is_symlink() and dest.is_file() and dest.stat().st_size == len(data)
+            and (not mtime or dest.stat().st_mtime == mtime) and dest.read_bytes() == data):
+        return  # Keep file identity stable across independent test runs.
+    with tempfile.NamedTemporaryFile(dir=folder,prefix='.',delete=False) as f:
+        f.write(data)
+        f.flush()
+        if mtime: os.utime(f.name,(mtime,mtime))
+    os.replace(f.name,dest)
+
+if __name__=='__main__':
+    if '--bench' in sys.argv:
+        for i in range(1000):
+            put(root/'Bench'/str(i%3),f'{i:04}.txt',rng.randbytes(10) if hasattr(rng,'randbytes') else bytes([i%256]),1700000000+i)
+        sys.exit()
+    files=[
+        ('Downloads','报价 单.pdf',pdf(), 'D01'), ('Exports','报价 单.pdf',pdf(13), 'E13'),
+        ('Exports','蓝色 图片.png',png(),'PNG'), ('Downloads','说明.txt','QuickAttach 721'.encode(),'TXT'),
+        ('Downloads','草稿.crdownload',b'partial','PART'),
+        ('Cases','副本.pdf',pdf(),'D01'),('Cases','插页.pdf',pdf(pages=21),'INS'),
+        ('Cases','页脚.pdf',pdf(13,noise=True),'FOOT'),('Cases','标志.pdf',pdf(8,noise=True,logo=True),'LOGO'),
+        ('Cases','扫描.pdf',pdf(scan=True),'SCAN'),('Cases','扫描 (2).pdf',pdf(4,scan=True),'SCAN4'),
+        ('Cases','版面.pdf',pdf(skew=True),'SIZE'),('Cases','超页.pdf',pdf(pages=31),'LONG'),
+        ('Cases','损坏.pdf',b'%PDF-1.4\n','BAD')]
+    known={}
+    for i,(folder,name,data,tag) in enumerate(files):
+        put(root/folder,name,data,1600000000-i*600)
+        known[hashlib.sha256(data).hexdigest()]=tag
+    put(root,'known.json',json.dumps(known).encode())
+    put(base/'web','known.js',('window.known='+json.dumps(known)+';').encode())
+    if '--unlisted' in sys.argv or '--repeat' in sys.argv:
+        # Select the leaf folders together from their parent in the grant
+        # picker. Opening each one would introduce it to Recent Places.
+        repeat='--repeat' in sys.argv
+        suite=root/('Repeat' if repeat else 'Unlisted')
+        if root.is_symlink() or suite.is_symlink():
+            raise SystemExit('Refusing linked sample directory')
+        cases=[('Downloads/报价 单.pdf','D01'),('Exports/报价 单.pdf','E13'),('Cases/页脚.pdf','FOOT')]
+        for letter,(source,tag) in zip('丁戊己' if repeat else '甲乙丙',cases):
+            leaf=f'海报 {letter} 721'
+            directory=suite/leaf
+            data=(root/source).read_bytes()
+            path=directory/'跨目录 721.pdf'
+            if directory.is_symlink() or path.is_symlink() or (path.exists() and path.read_bytes()!=data):
+                raise SystemExit('Refusing linked or changed test copy')
+            put(directory,path.name,data)
+            print(tag,directory)
+    if '--cross' in sys.argv:
+        # Synthetic project directories only. Never infer a personal folder.
+        suite=root/'Cross'
+        if root.is_symlink() or suite.is_symlink():
+            raise SystemExit('Refusing linked sample directory')
+        for folder,source,tag in [('Downloads','Downloads/报价 单.pdf','D01'),
+                                  ('Desktop','Cases/页脚.pdf','FOOT'),
+                                  ('ExportCheck','Exports/报价 单.pdf','E13')]:
+            directory=suite/folder
+            path=directory/'QuickAttach 验收 721.pdf'
+            data=(root/source).read_bytes()
+            if directory.is_symlink() or path.is_symlink() or (path.exists() and path.read_bytes()!=data):
+                raise SystemExit('Refusing linked or changed test copy')
+            put(directory,path.name,data)
+            print(tag,directory)
+    print('seed',seed,'files',len(files))

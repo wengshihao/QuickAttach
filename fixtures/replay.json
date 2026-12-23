@@ -1,0 +1,11 @@
+[
+ {"version":1,"events":[
+ {"eventId":"e1","at":1000,"kind":"snapshot","id":"A","revision":1,"mtime":100,"fileKind":"pdf"},
+ {"eventId":"e2","at":1100,"kind":"added","id":"B","revision":1,"mtime":50,"fileKind":"pdf"},
+ {"eventId":"e2","at":1100,"kind":"added","id":"B","revision":1,"mtime":50,"fileKind":"pdf"}],
+ "query":{"now":1250,"trigger":"manual","policy":"recent","limit":5},
+ "expected":{"ids":["B","A"],"recentAt":[1100,100],"reasons":[["observed"],["modified"]]}},
+ {"version":1,"events":[{"eventId":"u","at":10,"kind":"snapshot","id":"U","revision":1,"mtime":99}],
+ "query":{"now":50,"allowedKinds":["pdf"]},"expected":{"ids":["U"],"recentAt":[50],"reasons":[["modified"]]}},
+ {"version":1,"events":[],"query":{"now":30},"expected":{"ids":[],"recentAt":[],"reasons":[]}}
+]

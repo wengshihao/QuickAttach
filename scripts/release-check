@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Check the local app, or require a signed and stapled distribution build."""
+import argparse
+import hashlib
+import json
+import re
+from pathlib import Path
+import plistlib
+import subprocess
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def output(*command):
+    return subprocess.check_output(command, text=True, stderr=subprocess.STDOUT)
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--distribution", action="store_true")
+parser.add_argument("app", type=Path, nargs="?", default=Path("dist/QuickAttach.app"))
+args = parser.parse_args()
+app = args.app.absolute()
+require(app.name == "QuickAttach.app" and app.is_dir() and not app.is_symlink(), "Invalid app")
+root = app / "Contents"
+files = set()
+total = 0
+for path in app.rglob("*"):
+    require(not path.is_symlink(), "Unexpected symlink in bundle")
+    if path.is_dir():
+        continue
+    require(path.is_file(), "Unexpected resource type")
+    files.add(str(path.relative_to(app)))
+    total += path.stat().st_size
+translations = {}
+for language in ("en", "zh-Hans"):
+    resource = Path("Resources") / f"{language}.lproj" / "Localizable.strings"
+    packaged = root / resource
+    require(packaged.read_bytes() == (Path(__file__).resolve().parents[1] /
+                                      "platforms/macos" / resource).read_bytes(),
+            f"Unexpected {language} resources")
+    translations[language] = json.loads(output("plutil", "-convert", "json", "-o", "-", packaged))
+english, chinese = translations["en"], translations["zh-Hans"]
+require(english and english.keys() == chinese.keys(), "Language keys differ")
+for key in english:
+    require(english[key] == key and chinese[key].strip(), f"Missing value for {key}")
+    require(re.findall(r"%(?:ld|@)", key) == re.findall(r"%(?:ld|@)", chinese[key]),
+            f"Format mismatch for {key}")
+print(f"Matching English and Simplified Chinese strings: {len(english)}")
+for name in ("LICENSE", "THIRD-PARTY-NOTICES.txt"):
+    require((root / "Resources" / name).read_bytes() ==
+            (Path(__file__).resolve().parents[1] / name).read_bytes(), f"Check {name}")
+require(files == {"Contents/Resources/LICENSE", "Contents/Resources/THIRD-PARTY-NOTICES.txt",
+                  "Contents/Resources/en.lproj/Localizable.strings",
+                  "Contents/Resources/zh-Hans.lproj/Localizable.strings",
+                  "Contents/Info.plist", "Contents/MacOS/QuickAttach",
+                  "Contents/Resources/QuickAttach.icns", "Contents/_CodeSignature/CodeResources"},
+        "Unexpected bundle contents")
+if total >= 10 * 1024**2:
+    print("Note: bundle size reached the 10 MiB reference.", flush=True)
+info = plistlib.loads((root / "Info.plist").read_bytes())
+require(info == plistlib.loads((Path(__file__).resolve().parents[1] /
+                                "platforms/macos/Info.plist").read_bytes()),
+        "Info.plist differs from this release")
+binary = root / "MacOS/QuickAttach"
+executable = binary.read_bytes()
+for location in (Path.home(), Path(__file__).resolve().parents[1]):
+    require((str(location) + "/").encode() not in executable,
+            "Local path in executable. Check path remapping and strip the debug map.")
+for line in output("otool", "-L", binary).splitlines()[1:]:
+    require(line.strip().startswith(("/System/Library/", "/usr/lib/")), "Unexpected dependency")
+subprocess.run(["codesign", "--verify", "--strict", app], check=True)
+signature = output("codesign", "-dvv", app)
+require("runtime)" in signature and "Identifier=app.quickattach.local\n" in signature,
+        "Check signing identifier and hardened runtime")
+print(f"Local checks passed: {info['CFBundleShortVersionString']} ({info['CFBundleVersion']}), "
+      f"{total} bytes, {output('lipo', '-archs', binary).strip()}", flush=True)
+print("Executable SHA-256", hashlib.sha256(binary.read_bytes()).hexdigest(), flush=True)
+if args.distribution:
+    require("Authority=Developer ID Application:" in signature and "Timestamp=" in signature,
+            "Distribution blocked. A timestamped Developer ID Application signature is required.")
+    subprocess.run(["xcrun", "stapler", "validate", app], check=True)
+    subprocess.run(["syspolicy_check", "distribution", app], check=True)

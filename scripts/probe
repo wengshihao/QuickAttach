@@ -1,0 +1,7 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+scripts/fixtures
+swift build --product Observer
+swift build --product FixtureHost
+.build/debug/FixtureHost "$PWD/fixtures/generated" --probe

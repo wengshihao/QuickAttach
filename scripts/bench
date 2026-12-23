@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scripts/fixtures
+scripts/fixtures --bench
+mkdir -p .local
+if [[ ${1:-} != --built ]]; then scripts/build --tools; fi
+swiftc -O -whole-module-optimization -D QA_BENCH -I platforms/macos/Bridge -I .build/release -L target/release -lquick_bridge .build/release/Shared.o platforms/macos/App/*.swift research/Bench.swift -o .local/QA-Bench
+{ sw_vers; uname -m; sysctl -n machdep.cpu.brand_string; git rev-parse --verify HEAD 2>/dev/null || echo uncommitted; codesign -dv .local/QA-Bench 2>&1; } > .local/environment.txt
+echo "Benchmark includes a five-minute idle period."
+python3 research/measure.py .local/QA-Bench "$PWD/fixtures/generated" | tee .local/perf.csv
+python3 research/perf.py .local/perf.csv

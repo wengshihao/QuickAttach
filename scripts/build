@@ -1,0 +1,61 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH" MACOSX_DEPLOYMENT_TARGET=14.0
+cfg=debug
+case "${1:-}" in
+  --release|--tools|--candidate) cfg=release ;;
+  ""|--debug) ;;
+  *) echo "usage: scripts/build [--release|--debug|--tools|--candidate]" >&2; exit 2 ;;
+esac
+# Avoid embedding the builder's home and checkout paths in Rust diagnostics.
+if [[ "$cfg" == release ]]; then
+  flags="${CARGO_ENCODED_RUSTFLAGS:-}"
+  if [[ -z "$flags" && -n "${RUSTFLAGS:-}" ]]; then
+    flags="${RUSTFLAGS// /$'\x1f'}"
+  fi
+  for dir in "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$PWD"; do
+    flags="${flags:+$flags$'\x1f'}--remap-path-prefix=$dir=."
+  done
+  export CARGO_ENCODED_RUSTFLAGS="$flags"
+fi
+cargo build --locked --release
+scripts/swift-build "$cfg"
+# Test harnesses and Pilot must never re-sign the user's authorized app.
+mkdir -p .build/QuickAttach.iconset
+icon=.build/QuickAttach.icns
+if [[ ! -e "$icon" || scripts/Icon.swift -nt "$icon" ]]; then
+  swift scripts/Icon.swift .build/QuickAttach.iconset
+  iconutil -c icns .build/QuickAttach.iconset -o "$icon"
+fi
+if [[ ${1:-} == --tools ]]; then exit 0; fi
+app=dist/QuickAttach.app
+if [[ ${1:-} == --candidate ]]; then
+  mkdir -p .local
+  app="$(mktemp -d .local/candidate.XXXXXXXX)/QuickAttach.app"
+fi
+if [[ "$cfg" == debug ]]; then app='dist/QuickAttach Debug.app'; fi
+if pgrep -f "^$PWD/$app/Contents/MacOS/QuickAttach( |$)" >/dev/null; then
+  echo "Quit $app before replacing it. Use --tools to build without packaging." >&2
+  exit 1
+fi
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$icon" LICENSE THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
+cp -R platforms/macos/Resources/*.lproj "$app/Contents/Resources/"
+cp ".build/$cfg/QuickAttach" "$app/Contents/MacOS/QuickAttach.next"
+mv "$app/Contents/MacOS/QuickAttach.next" "$app/Contents/MacOS/QuickAttach"
+cp platforms/macos/Info.plist "$app/Contents/Info.plist"
+if [[ "$cfg" == debug ]]; then
+  /usr/libexec/PlistBuddy -c 'Set CFBundleName QuickAttach Debug' "$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Set CFBundleIdentifier app.quickattach.local.debug' "$app/Contents/Info.plist"
+fi
+if [[ "$cfg" == release ]]; then
+  # Discard the linker's local debug map before the final signature.
+  strip -S -x "$app/Contents/MacOS/QuickAttach"
+  codesign --force --options runtime --sign "${QA_SIGN_ID:--}" "$app"
+else
+  codesign --force --sign "${QA_SIGN_ID:--}" "$app"
+fi
+codesign --verify --strict "$app"
+du -sh "$app"
+if [[ ${1:-} == --candidate ]]; then printf '%s\n' "$app"; fi

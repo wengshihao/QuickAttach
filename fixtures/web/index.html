@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'">
+<title>QuickAttach · 本地核验</title>
+<style>
+body{margin:10vh auto;padding:0 5%;max-width:700px;background:#f5f6f7;color:#193332;font:16px system-ui}small{color:#34746c;font-weight:600;letter-spacing:.13em}h1{font-size:34px;margin:8px 0 24px}main{background:white;padding:28px;border-radius:22px}label{display:block;margin-bottom:20px}input{margin-left:18px}#drop{padding:60px 16px;border:2px dashed #96bbb6;border-radius:14px;text-align:center;color:#22635d;background:#f5fbfa}#drop.over{background:#cfebe5}output{display:block;margin:24px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}button{font:inherit;border:0;border-radius:9px;padding:8px 20px;background:#1c6058;color:white}
+</style>
+<small>QUICKATTACH　/　离线测试</small><h1>核验收到的文件</h1>
+<main><label>任意文件<input type="file" id="any"></label><label>仅限 PNG<input type="file" accept="image/png" id="png"></label>
+<label>目录对照（仅取消）<input type="file" webkitdirectory id="directory"></label>
+<div id="drop">把单个文件拖到这里</div><output>等待选择 · 所有校验均在本页完成</output><button>清空</button></main>
+<script src="known.js"></script><script>
+const out=document.querySelector('output'),drop=document.querySelector('#drop')
+let epoch=0
+async function receive(files,route){
+ const id=++epoch
+ if(files.length!==1||files[0].size>64*1024*1024){out.textContent='拒绝 · 请选择一个 64 MiB 以内的文件';return}
+ const file=files[0], data=await file.arrayBuffer()
+ const isPNG=String(new Uint8Array(data,0,Math.min(data.byteLength,8)))==='137,80,78,71,13,10,26,10'
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('')
+ if(id!==epoch)return
+ const status=route==='png'&&!isPNG?'拒绝 · 非 PNG':window.known?.[digest]||'无预设答案'
+ out.textContent=[route+'  ·  '+file.name+'  ·  '+file.size+' B',status,digest].join('\n')
+}
+document.querySelectorAll('input').forEach(i=>{
+ if(i.id==='directory'){
+  i.onchange=i.oncancel=()=>{epoch++;i.value='';out.textContent='目录对照已结束 · 未读取文件内容'}
+  return
+ }
+ i.onchange=()=>receive(i.files,i.id)
+ i.oncancel=()=>{epoch++;out.textContent='已取消或未更改'}
+})
+drop.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';drop.className='over'}
+drop.ondragleave=()=>drop.className=''
+drop.ondrop=e=>{e.preventDefault();drop.className='';receive(e.dataTransfer.files,'drop')}
+document.querySelector('button').onclick=()=>{epoch++;document.querySelectorAll('input').forEach(i=>i.value='');out.textContent='已清空'}
+</script></html>

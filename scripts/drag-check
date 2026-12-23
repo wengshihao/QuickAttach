@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .local dist/DragSource.app/Contents/MacOS
+if [[ "${1:-}" != --built ]]; then
+  scripts/fixtures
+  scripts/build --tools
+  swiftc -O -whole-module-optimization -D QA_DRAG -I platforms/macos/Bridge -I .build/release -L target/release -lquick_bridge .build/release/Shared.o platforms/macos/App/*.swift research/Drag.swift -o dist/DragSource.app/Contents/MacOS/DragSource
+  sed -e '/CFBundleIconFile/d' -e 's/QuickAttach/DragSource/g' -e 's/app.quickattach.local/app.quickattach.drag/g' platforms/macos/Info.plist >dist/DragSource.app/Contents/Info.plist
+  codesign --force --sign - dist/DragSource.app
+  if [[ "${1:-}" == --build ]];then exit;fi
+fi
+scripts/host --drag-check --pdf-only
+open --stdout "$PWD/.local/source.log" --stderr "$PWD/.local/source-err.log" dist/DragSource.app

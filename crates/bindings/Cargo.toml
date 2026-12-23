@@ -1,0 +1,12 @@
+[package]
+name = "quick-bridge"
+version = "0.5.0"
+edition = "2021"
+authors.workspace = true
+repository.workspace = true
+license-file = "../../LICENSE"
+[lib]
+crate-type = ["staticlib"]
+[dependencies]
+quick-core = { path = "../core" }
+serde_json.workspace = true
