@@ -7,20 +7,24 @@
   作者 <a href="https://github.com/wengshihao">@wengshihao</a> · <a href="README.md">English</a> · 简体中文 · <a href="#安装">安装</a> · <a href="#快捷键">快捷键</a> · <a href="LICENSE">MITNC-1.0</a>
 </p>
 
-在 Mac 上点「上传」，文件框还停在「下载」。你要的截图在桌面，改好的提案在「项目 → 客户 → 导出」。明明知道要发什么，却得先把文件夹翻一遍。
+QuickAttach 是一款 Mac 菜单栏工具。选好文件夹后，它会把分散在不同目录的近期文件列在一起。
 
-**文件照常分开存，发附件时在一处选。** 在 QuickAttach 里选好常用文件夹，开启 Safari 或 Chrome 推荐。下次上传，这些文件夹里的近期文件就会一起出现在系统文件框旁。点一下，QuickAttach 就能切到对应目录并选中文件。最后由你确认上传。
+**聊天发文件，不用切去访达。** 按 <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>A</kbd> 就能呼出「最近文件」，直接把文件拖进聊天框。这个快捷键在任意应用里都能用，无需辅助功能权限。
+
+**网页上传，不用逐层翻目录。** 开启 Safari 或 Chrome 推荐后，近期文件就会出现在上传框旁。点一下即可跨目录选中文件，最后由你确认上传。
 
 <!-- DEMO_VIDEO_START -->
 <p align="center">
-  <a href="docs/demo/QuickAttach-zh-Hans.mp4">
+  <a href="docs/demo/QuickAttach-zh-Hans.mp4?raw=true">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo/QuickAttach-zh-Hans.jpg">
-      <img src="docs/demo/QuickAttach-zh-Hans.webp" width="864" alt="点开上传框，在 QuickAttach 中选中刚从导出目录保存的提案，再在 Safari 中确认。">
+      <img src="docs/demo/QuickAttach-zh-Hans.webp" width="864" alt="按 Option、Shift 和 A 呼出最近文件，把设计图拖进聊天框。随后在 Safari 的上传框旁点选另一目录的提案，核对后确认上传。">
     </picture>
   </a>
   <br>
-  <a href="docs/demo/QuickAttach-zh-Hans.mp4"><strong>▶ 观看 24 秒完整演示</strong></a> · MP4 · 4.2 MB
+  <a href="docs/demo/QuickAttach-zh-Hans.mp4?raw=true"><strong>↓ 下载 24 秒完整演示</strong></a> · 1080p 60 帧 · MP4 · 8.9 MB
+  <br>
+  <sub>00:00 网页上传　·　00:12 聊天拖放</sub>
   <br>
   <sub>演示使用真实的 QuickAttach 面板和虚构文件。浏览器、文件框和聊天窗口为模拟场景。</sub>
 </p>
@@ -31,7 +35,6 @@
 | 遇到的麻烦 | 用 QuickAttach 怎么做 |
 | --- | --- |
 | 两份都叫 `提案.pdf`。排在前面的是新稿，要发的却是原稿 | 看来源、时间和大小，选「下载」里的原稿。还拿不准？在「最近文件」里按 **⌘D** 并排比较两份 PDF。 |
-| 聊到一半，要切去访达找图，再拖回聊天窗口 | 按 **⌥⇧A** 呼出「最近文件」，选中图片后按空格预览，或直接拖到聊天框。 |
 | 截图在剪贴板里，网页只收文件，不接受粘贴 | 在「最近文件」里按 **⌘V** 生成临时 PNG，直接拖到网页的上传区，省去另存到桌面的步骤。 |
 
 <details>
@@ -58,9 +61,9 @@ QuickAttach 默认跟随 Mac 的首选语言。想单独切换时，前往「系
 
 ## 开始使用
 
-**浏览器推荐**　右击回形针，进入「设置」，开启 Safari 或 Chrome 推荐。按提示前往「隐私与安全 → 设备控制和数据访问」授权，部分系统称为「辅助功能」。在普通浏览器窗口里打开文件框，使用**列表视图**。点选推荐后，核对系统框里高亮的文件和所在目录，再点「上传」或「打开」。
+**在聊天中拖放文件**　按 **⌥⇧A**（Option + Shift + A）或点菜单栏的回形针。选中文件后按空格预览，或直接拖进聊天框。任何支持文件拖放的应用都可以这样用，无需开启浏览器推荐。想保留粘贴生成的临时图片，点「保存副本」。
 
-**手动拖放**　点击回形针或按 **⌥⇧A**，就能向支持文件拖放的应用添加附件。无需开启浏览器推荐或授予辅助功能权限。要长期保留粘贴生成的临时图片，点「保存副本」。
+**浏览器推荐**　右击回形针，进入「设置」，开启 Safari 或 Chrome 推荐。按提示前往「隐私与安全 → 设备控制和数据访问」授权，部分系统称为「辅助功能」。在普通浏览器窗口里打开文件框，使用**列表视图**。点选推荐后，核对系统框里高亮的文件和所在目录，再点「上传」或「打开」。
 
 - **分辨同名 PDF**　并排比较两份文件，从画面差异面积最大的页面开始检查。关键文字请核对原件。每份 PDF 最多 25 MiB、30 页。
 - **没找到要发的文件**　推荐面板最多显示 5 份近期文件。检查来源是否启用、浏览器是否在前台。文件没有出现在列表中、类型受限或定位失败时，仍可用系统文件框查找。Chrome 的「打开文件」命令也可能显示推荐。

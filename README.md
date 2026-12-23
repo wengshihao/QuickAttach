@@ -7,20 +7,24 @@
   By <a href="https://github.com/wengshihao">@wengshihao</a> · English · <a href="README.zh-CN.md">简体中文</a> · <a href="#install">Install</a> · <a href="#keyboard-shortcuts">Shortcuts</a> · <a href="LICENSE">MITNC-1.0</a>
 </p>
 
-You click **Upload** on your Mac. The file picker opens in Downloads. Your screenshot is on the Desktop, and the revised proposal is buried three folders deep in a client project.
+QuickAttach lives in your Mac’s menu bar. Pick the folders you use and see recent files from all of them in one list.
 
-**Keep your files in different folders. Pick attachments from one list.** Choose your folders in QuickAttach and enable suggestions for Safari or Chrome. Recent files from those folders appear beside the file picker. Click a file once to switch folders and select it. You confirm the upload.
+**Stay in the chat.** Press <kbd>⌥</kbd> <kbd>⇧</kbd> <kbd>A</kbd> to open Recent Files over the conversation. Drag a file straight into the chat without switching to Finder. No Accessibility permission needed.
+
+**Upload without digging through folders.** Enable suggestions for Safari or Chrome to see recent files beside the file picker. Click a suggestion to switch folders and select the file. You confirm the upload.
 
 <!-- DEMO_VIDEO_START -->
 <p align="center">
-  <a href="docs/demo/QuickAttach-en.mp4">
+  <a href="docs/demo/QuickAttach-en.mp4?raw=true">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo/QuickAttach-en.jpg">
-      <img src="docs/demo/QuickAttach-en.webp" width="864" alt="Pick the freshly exported proposal in QuickAttach, then confirm the file in Safari.">
+      <img src="docs/demo/QuickAttach-en.webp" width="864" alt="Press Option-Shift-A and drag a design into chat. Then select a proposal from a different folder in QuickAttach and confirm the upload in Safari.">
     </picture>
   </a>
   <br>
-  <a href="docs/demo/QuickAttach-en.mp4"><strong>▶ Watch the full 24-second demo</strong></a> · MP4 · 4.3 MB
+  <a href="docs/demo/QuickAttach-en.mp4?raw=true"><strong>↓ Download the full 24-second demo</strong></a> · 1080p 60 fps · MP4 · 9.1 MB
+  <br>
+  <sub>00:00 Browser upload · 00:12 Drag into chat</sub>
   <br>
   <sub>The demo uses real QuickAttach panels with sample files. The browser, file picker and chat windows are simulated.</sub>
 </p>
@@ -31,7 +35,6 @@ You click **Upload** on your Mac. The file picker opens in Downloads. Your scree
 | When this happens | With QuickAttach |
 | --- | --- |
 | Two files are named `Proposal.pdf`. The revision comes first, but you need the original. | Check the folder, time and size to spot the copy in Downloads. Still unsure? Press **⌘D** in Recent Files to compare the PDFs side by side. |
-| Someone asks for an image in chat. You switch to Finder to track it down. | Press **⌥⇧A** to bring up Recent Files over the conversation. Select an image and press Space to preview it, or drag it straight into the chat. |
 | Your screenshot is on the clipboard, but the site only accepts files. | Press **⌘V** in Recent Files to create a temporary PNG. Drag it into the site’s drop zone without saving a copy to your Desktop first. |
 
 <details>
@@ -58,9 +61,9 @@ QuickAttach follows your Mac’s preferred languages. To override it, go to **Sy
 
 ## Get started
 
-**Browser suggestions** · Right-click the paper clip, open **Settings**, and enable Safari or Chrome. Allow QuickAttach under **Privacy & Security → Accessibility** when prompted. The label varies by macOS version. In a standard browser window, open the file picker in **List View**. Click a suggestion, then check the highlighted file and folder before you click **Upload** or **Open**.
+**Drag files into chat** · Press **⌥⇧A** (Option-Shift-A) or click the paper clip in the menu bar. Select a file and press Space to preview it, or drag it straight into your conversation. This works in any app that accepts file drops, even with browser suggestions off. To keep an image you pasted, choose **Save Copy**.
 
-**Drag and drop** · Click the paper clip or press **⌥⇧A** to drag a file into any app that accepts file drops. This works without browser integration or Accessibility access. To keep an image you pasted, choose **Save Copy**.
+**Browser suggestions** · Right-click the paper clip, open **Settings**, and enable Safari or Chrome. Allow QuickAttach under **Privacy & Security → Accessibility** when prompted. The label varies by macOS version. In a standard browser window, open the file picker in **List View**. Click a suggestion, then check the highlighted file and folder before you click **Upload** or **Open**.
 
 - **Similar PDFs** · When names match, compare the documents side by side. Start on the page with the largest changed area, then check the text. Each PDF can be up to 25 MiB and 30 pages.
 - **Missing file** · The panel suggests up to five recent files. Check that the folder is enabled and the browser is in front. If your file isn’t listed, its type is filtered out or navigation fails, you can still use the standard file picker. Chrome’s **Open File** command can also show suggestions.
