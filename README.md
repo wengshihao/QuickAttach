@@ -4,12 +4,18 @@
 <h1 align="center">QuickAttach</h1>
 <p align="center"><strong>Pick attachments from different folders without leaving your app.</strong></p>
 <p align="center">
-  <a href="#download">Download</a> · <a href="README.zh-CN.md">简体中文</a>
+  <a href="https://github.com/wengshihao/QuickAttach/releases/latest"><img src="https://img.shields.io/github/v/release/wengshihao/QuickAttach?label=release&amp;logo=github&amp;logoColor=white&amp;color=087F75" alt="Latest release"></a>
+  <a href="platforms/macos/App/main.swift"><img src="https://img.shields.io/badge/Swift-F05138?logo=swift&amp;logoColor=white" alt="Swift interface"></a>
+  <a href="crates/core/src/lib.rs"><img src="https://img.shields.io/badge/Rust-30363D?logo=rust&amp;logoColor=white" alt="Rust core"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-2964AE" alt="MITNC-1.0 license"></a>
+</p>
+<p align="center">
+  <a href="#get-started"><strong>Download</strong></a> · <a href="docs/guide.md">User guide</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-**Stay in the chat.** One shortcut brings your recent files together in a single list. Drag a file straight into the conversation.
+**Stay in the chat.** One shortcut brings up recent files from the folders you choose. Drag a file straight into the conversation.
 
-**Skip the folder hunt.** Click **Upload** on a website and suggestions appear beside the file picker. Select a file from another folder in one click, then confirm.
+**Skip the folder hunt.** Click **Upload** on a website and suggestions appear beside the file picker. One click switches folders and selects the file. You confirm the upload.
 
 <!-- DEMO_VIDEO_START -->
 <p align="center">
@@ -22,10 +28,36 @@
 </p>
 <!-- DEMO_VIDEO_END -->
 
-## Download
+## One list across folders
 
-[Download for macOS](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-arm64.dmg) · Apple silicon · macOS 14+ · [Setup guide](docs/guide.md#setup)
+Add Downloads, Desktop, and the folders you export to. QuickAttach brings recent files together in one list and leaves the originals where they are.
+
+- **Find what just arrived.** QuickAttach notices when a file lands in a folder. A PDF you download today can appear near the top even if it was edited last year.
+- **Check before you send.** See the folder, time, and size at a glance. Press Space to preview the file.
+- **Attach a screenshot without saving it first.** Paste it into QuickAttach and drag the resulting PNG into a chat or upload form.
+
+## Two files named Proposal.pdf. Which one do you send?
+
+Press <kbd>⌘D</kbd> in Recent Files to compare the PDFs side by side. QuickAttach jumps to the page with the biggest visual change. Here, the trip went from three days to five on page 3.
+
+<p align="center">
+  <img src="docs/images/compare-en.png" width="680" alt="QuickAttach compares two copies of Proposal.pdf on page 3. The export shows five days and the download shows three.">
+</p>
+
+## Get started
+
+[**Download for macOS**](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-arm64.dmg) · Apple silicon · macOS 14+ · [Installation guide](docs/guide.md#setup)
+
+1. Open QuickAttach and click the paper clip in the menu bar to choose your folders.
+2. Press <kbd>⌥⇧A</kbd> in any app to open Recent Files. Drag a file into a window that accepts attachments.
+3. For upload suggestions, right-click the paper clip and enable Safari or Chrome in **Settings**.
 
 Windows support is planned.
 
-[Shortcuts](docs/guide.md#keyboard-shortcuts) · [Releases](https://github.com/wengshihao/QuickAttach/releases) · [MITNC-1.0](LICENSE) · [@wengshihao](https://github.com/wengshihao)
+[Keyboard shortcuts](docs/guide.md#keyboard-shortcuts) · [Privacy](docs/guide.md#privacy) · [Build from source](docs/guide.md#build-from-source)
+
+## Contribute
+
+What still gets in the way when you attach a file? [Open an issue](https://github.com/wengshihao/QuickAttach/issues/new) with the app, file type, and step that slowed you down. Keep private files out of reports. Pull requests are welcome.
+
+Built by [@wengshihao](https://github.com/wengshihao) · [MIT + NO CLAUDE](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)

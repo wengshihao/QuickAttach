@@ -4,7 +4,13 @@
 <h1 align="center">QuickAttach</h1>
 <p align="center"><strong>文件分开存，发附件时在一处选。</strong></p>
 <p align="center">
-  <a href="#下载">下载</a> · <a href="README.md">English</a>
+  <a href="https://github.com/wengshihao/QuickAttach/releases/latest"><img src="https://img.shields.io/github/v/release/wengshihao/QuickAttach?label=release&amp;logo=github&amp;logoColor=white&amp;color=087F75" alt="最新版本"></a>
+  <a href="platforms/macos/App/main.swift"><img src="https://img.shields.io/badge/Swift-F05138?logo=swift&amp;logoColor=white" alt="Swift 界面"></a>
+  <a href="crates/core/src/lib.rs"><img src="https://img.shields.io/badge/Rust-30363D?logo=rust&amp;logoColor=white" alt="Rust 核心"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-2964AE" alt="MITNC-1.0 许可"></a>
+</p>
+<p align="center">
+  <a href="#开始使用"><strong>下载</strong></a> · <a href="docs/guide.zh-CN.md">使用指南</a> · <a href="README.md">English</a>
 </p>
 
 **聊天时，不用来回切窗口。** 用快捷键调出多个文件夹里的近期文件，直接拖进对话。
@@ -22,10 +28,36 @@
 </p>
 <!-- DEMO_VIDEO_END -->
 
-## 下载
+## 多个文件夹，一份附件列表
 
-[下载 macOS 版](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-arm64.dmg) · Apple 芯片 · macOS 14 及以上 · [安装指南](docs/guide.zh-CN.md#安装)
+把「下载」、桌面和项目导出目录加到 QuickAttach。以后从同一份列表里选附件，原文件不用搬家。
+
+- **下载时间也算数。** 今天下载的 PDF，即使修改日期是去年，也能排到前面。
+- **发之前先看一眼。** 列表里能看到来源、时间和大小，按空格就能预览。
+- **截图不用先存到桌面。** 把剪贴板里的图片粘贴到 QuickAttach，就能当作 PNG 文件拖进聊天框或网页。
+
+## 两份「提案.pdf」，该发哪一份？
+
+在「最近文件」里按 <kbd>⌘D</kbd>，QuickAttach 会并排打开两份 PDF，直接翻到画面差异最大的一页。下面这两份提案，行程在第 3 页从三天改成了五天。
+
+<p align="center">
+  <img src="docs/images/compare-zh-Hans.png" width="680" alt="QuickAttach 并排展示两份提案的第 3 页。导出目录里是五日行程，下载目录里是三日行程。">
+</p>
+
+## 开始使用
+
+[**下载 macOS 版**](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-arm64.dmg) · Apple 芯片 · macOS 14 及以上 · [安装指南](docs/guide.zh-CN.md#安装)
+
+1. 打开 QuickAttach，点菜单栏的回形针，选好文件夹。
+2. 在任意应用里按 <kbd>⌥⇧A</kbd> 呼出「最近文件」，把文件拖进支持拖放的窗口。
+3. 需要网页推荐时，右击回形针，在「设置」里启用 Safari 或 Chrome。
 
 Windows 版已列入计划。
 
-[快捷键](docs/guide.zh-CN.md#快捷键) · [版本记录](https://github.com/wengshihao/QuickAttach/releases) · [MITNC-1.0](LICENSE) · [@wengshihao](https://github.com/wengshihao)
+[快捷键](docs/guide.zh-CN.md#快捷键) · [隐私](docs/guide.zh-CN.md#隐私) · [从源码构建](docs/guide.zh-CN.md#从源码构建)
+
+## 参与项目
+
+欢迎[提 Issue](https://github.com/wengshihao/QuickAttach/issues/new) 或提交 PR。发附件时还有哪一步最麻烦？告诉我你用的应用和文件类型就好，不用上传私人文件。
+
+作者 [@wengshihao](https://github.com/wengshihao) · [MIT + NO CLAUDE](LICENSE) · [第三方许可](THIRD-PARTY-NOTICES.txt)
