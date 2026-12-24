@@ -6,4 +6,17 @@ tool="$PWD/.local/QuickAttachSigner"
 if [[ ! -x "$tool" || scripts/UpdateSigning.swift -nt "$tool" || platforms/macos/App/UpdateRelease.swift -nt "$tool" ]]; then
   swiftc -O platforms/macos/App/UpdateRelease.swift scripts/UpdateSigning.swift -o "$tool"
 fi
+# Also enforce the identity when a maintainer invokes this command directly.
+# Check and sign the same private copy, even if the source ZIP changes.
+if (( $# == 2 )); then
+  work=$(mktemp -d "$PWD/.local/preflight.XXXXXXXX")
+  trap 'rm -rf "$work"' EXIT
+  name=$(basename "$1")
+  [[ "$name" == QuickAttach-*-arm64.zip && -f "$1" ]] || exit 2
+  cp "$1" "$work/$name"
+  ditto -x -k "$work/$name" "$work/bundle"
+  scripts/release-check --official "$work/bundle/QuickAttach.app"
+  "$tool" "$work/$name" "$2"
+  exit
+fi
 exec "$tool" "$@"

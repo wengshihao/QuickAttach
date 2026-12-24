@@ -2,115 +2,68 @@ import AppKit
 import ApplicationServices
 import Shared
 
+enum SuggestionAccess {
+  case off, pending, restore, active
+
+  var needsPermission: Bool { self == .pending || self == .restore }
+
+  var detail: String {
+    switch self {
+    case .off: return L("Automatic suggestions are off.")
+    case .pending: return L("Automatic suggestions need Accessibility access for QuickAttach.")
+    case .restore: return L("Suggestions paused. If access is on, remove and re-add QuickAttach.")
+    case .active: return L("Automatic suggestions are on.")
+    }
+  }
+}
+
 private final class SettingsBackground: NSView {
   override var mouseDownCanMoveWindow: Bool { true }
   override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
   override func draw(_ dirtyRect: NSRect) {
-    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let paper = NSColor(
-      srgbRed: dark ? 0.15 : 0.975, green: dark ? 0.155 : 0.975,
-      blue: dark ? 0.17 : 0.982, alpha: 1)
-    paper.setFill()
-    NSBezierPath(roundedRect: bounds, xRadius: 18, yRadius: 18).fill()
-    let ink = dark ? NSColor.white : .black
-    ink.withAlphaComponent(0.10).setFill()
-    for y in [578, 301, 72] { NSRect(x: 24, y: y, width: 516, height: 1).fill() }
-    ink.withAlphaComponent(dark ? 0.09 : 0.055).setFill()
-    for r in [
-      NSRect(x: 24, y: 468, width: 96, height: 30),
-      NSRect(x: 128, y: 468, width: 96, height: 30),
-      NSRect(x: 232, y: 468, width: 156, height: 30),
-      NSRect(x: 151, y: 191, width: 105, height: 28),
-    ] {
-      NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
-    }
+    NSColor.windowBackgroundColor.setFill()
+    NSBezierPath(roundedRect: bounds, xRadius: 20, yRadius: 20).fill()
   }
 }
 
-private final class SettingAction: NSButton {
-  private var inside = false { didSet { needsDisplay = true } }
-  var showsChevron = false
-  private var hoverArea: NSTrackingArea?
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let hoverArea { removeTrackingArea(hoverArea) }
-    let area = NSTrackingArea(
-      rect: .zero, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
-      owner: self)
-    hoverArea = area
-    addTrackingArea(area)
-  }
-  override func mouseEntered(with event: NSEvent) { inside = true }
-  override func mouseExited(with event: NSEvent) { inside = false }
+final class SettingsGroup: NSView {
   override func draw(_ dirtyRect: NSRect) {
-    if isHighlighted || inside {
-      (contentTintColor ?? .controlAccentColor).withAlphaComponent(isHighlighted ? 0.15 : 0.08)
-        .setFill()
-      NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
-    }
-    let attrs: [NSAttributedString.Key: Any] = [
-      .font: font ?? NSFont.systemFont(ofSize: 13),
-      .foregroundColor: contentTintColor ?? .labelColor,
-    ]
-    let text = title as NSString
-    let size = text.size(withAttributes: attrs)
-    let center = showsChevron ? bounds.midX - 7 : bounds.midX
-    text.draw(
-      at: NSPoint(x: center - size.width / 2, y: bounds.midY - size.height / 2),
-      withAttributes: attrs)
-    if showsChevron,
-      let icon = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
-        .withSymbolConfiguration(
-          .init(pointSize: 10, weight: .semibold).applying(
-            .init(paletteColors: [.secondaryLabelColor])))
-    {
-      let rect = NSRect(
-        x: bounds.maxX - 14 - icon.size.width / 2, y: bounds.midY - icon.size.height / 2,
-        width: icon.size.width, height: icon.size.height)
-      icon.draw(
-        in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
-      )
-    }
+    let shape = NSBezierPath(
+      roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 13, yRadius: 13)
+    NSColor.controlBackgroundColor.setFill()
+    shape.fill()
+    NSColor.separatorColor.withAlphaComponent(
+      NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.55 : 0.13
+    ).setStroke()
+    shape.stroke()
   }
 }
 
-private func actionButton(_ text: String, _ target: AnyObject, _ action: Selector) -> SettingAction
-{
-  let b = SettingAction(title: text, target: target, action: action)
-  b.isBordered = false
-  b.font = .systemFont(ofSize: 13, weight: .medium)
-  b.setAccessibilityLabel(text)
-  return b
-}
-
-// Keep AppKit's checkbox behavior, keyboard support and accessibility role.
-// Draw the mark in the same color space as the rest of the utility panel.
-private final class SettingCheck: NSButton {
-  override var isFlipped: Bool { true }
-  override func draw(_ dirtyRect: NSRect) {
-    let box = NSRect(x: 2, y: (bounds.height - 15) / 2, width: 15, height: 15)
-    let path = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
-    if state == .on {
-      (isHighlighted ? NSColor.selectedControlColor : .controlAccentColor).setFill()
-      path.fill()
-      let tick = NSBezierPath()
-      tick.move(to: NSPoint(x: box.minX + 3.7, y: box.midY))
-      tick.line(to: NSPoint(x: box.minX + 6.5, y: box.midY + 3))
-      tick.line(to: NSPoint(x: box.minX + 11.5, y: box.midY - 3.2))
-      tick.lineWidth = 2
-      tick.lineCapStyle = .round
-      tick.lineJoinStyle = .round
-      NSColor.white.setStroke()
-      tick.stroke()
-    } else {
-      NSColor.secondaryLabelColor.setStroke()
-      path.stroke()
-    }
-    (title as NSString).draw(
-      at: NSPoint(x: 23, y: (bounds.height - 17) / 2),
-      withAttributes: [
-        .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor,
-      ])
+extension NSView {
+  func settingLine(
+    _ text: String, x: CGFloat, y: CGFloat, width: CGFloat, size: CGFloat = 13,
+    weight: NSFont.Weight = .regular, color: NSColor = .labelColor
+  ) {
+    let field = label(text, size, weight, color)
+    field.centerLine(x: x, y: y, width: width)
+    addSubview(field)
+  }
+  func settingSymbol(_ name: String, x: CGFloat, y: CGFloat, tint: NSColor = .secondaryLabelColor) {
+    let icon = NSImageView()
+    icon.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+    icon.symbolConfiguration = .init(pointSize: 15, weight: .medium)
+    icon.contentTintColor = tint
+    place(icon, x - 12, y - 12, 24, 24)
+  }
+  func separator(y: CGFloat, inset: CGFloat = 16) {
+    let rule = NSBox()
+    rule.boxType = .separator
+    place(rule, inset, y, bounds.width - 2 * inset, 1)
+  }
+  func group(y: CGFloat, height: CGFloat) -> NSView {
+    let card = SettingsGroup(frame: CGRect(x: 20, y: y, width: bounds.width - 40, height: height))
+    addSubview(card)
+    return card
   }
 }
 
@@ -131,237 +84,255 @@ extension App {
     NSApp.activate(ignoringOtherApps: true)
     settings.makeKeyAndOrderFront(nil)
   }
+
+  @objc func openShortcuts() {
+    shortcutPage = true
+    preferences()
+  }
+  @objc private func changePage(_ control: NSSegmentedControl) {
+    shortcutPage = control.selectedSegment == 1
+    recording = nil
+    shortcutNotice = nil
+    drawSettings()
+  }
   func drawSettings() {
-    let oldScroll = settings.contentView?.subviews.compactMap { $0 as? NSScrollView }.first
+    let oldScroll = settings.contentView?.subviews.flatMap(\.subviews).compactMap {
+      $0 as? NSScrollView
+    }.first
     let offset =
       oldScroll.map { ($0.documentView?.bounds.height ?? 0) - $0.documentVisibleRect.maxY } ?? 0
     let view = SettingsBackground(frame: settings.contentView!.bounds)
-    func line(_ field: NSTextField, x: CGFloat, center: CGFloat, width: CGFloat) {
-      field.centerLine(x: x, y: center, width: width)
-      view.addSubview(field)
-    }
-    let headerY: CGFloat = 603
-    line(label(L("QuickAttach Settings"), 14, .semibold), x: 22, center: headerY, width: 230)
-    let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    let build = label(version, 12, .medium, .secondaryLabelColor)
-    build.alignment = .right
-    line(build, x: 388, center: headerY, width: 105)
-    if updates.enabled {
-      let check = actionButton(L("Check for Updates…"), self, #selector(checkForUpdates))
-      check.contentTintColor = .controlAccentColor
-      view.place(check, 268, headerY - 15, 162, 30)
-      build.frame.origin.x = 431
-      build.frame.size.width = 62
-    }
+    settings.contentView = view
+    view.settingLine("QuickAttach", x: 22, y: 538, width: 135, size: 15, weight: .semibold)
+    let tabs = NSSegmentedControl(
+      labels: [L("General"), L("Shortcuts")], trackingMode: .selectOne,
+      target: self, action: #selector(changePage(_:)))
+    tabs.selectedSegment = shortcutPage ? 1 : 0
+    tabs.segmentStyle = .rounded
+    tabs.segmentDistribution = .fillEqually
+    tabs.setAccessibilityLabel(L("QuickAttach Settings"))
+    view.place(tabs, 176, 523, 212, 30)
     let close = glyph(L("Close Settings"), "xmark", self, #selector(closePreferences))
     close.toolTip = L("Close Settings  Esc")
-    view.place(close, 509, headerY - 15, 32, 30)
-    settings.contentView = view
-    func symbol(
-      _ name: String, x: CGFloat = 23, center: CGFloat, tint: NSColor = .secondaryLabelColor
-    ) {
-      let mark = NSImageView()
-      mark.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-      mark.contentTintColor = tint
-      mark.symbolConfiguration = .init(pointSize: 14, weight: .medium)
-      view.place(mark, x, center - 12, 21, 24)
+    view.place(close, 511, 523, 32, 30)
+    if shortcutPage {
+      drawShortcuts(in: view)
+      return
     }
-    line(label(L("Folders"), 18, .semibold), x: 22, center: 537, width: 210)
-    for option in SourcePreset.allCases {
-      let b = actionButton(option.title + "…", self, #selector(addPreset(_:)))
-      b.tag = option.rawValue
-      b.toolTip = L("Choose the %@ folder", option.title)
-      view.place(b, CGFloat(24 + option.rawValue * 104), 468, 96, 30)
-    }
-    let custom = actionButton(L("＋ Other Folder…"), self, #selector(addFolder))
-    view.place(custom, 232, 468, 156, 30)
-    let viewport = NSRect(x: 24, y: 310, width: 516, height: 144)
-    let content = NSView(
-      frame: NSRect(
-        x: 0, y: 0, width: 496, height: max(viewport.height, CGFloat(grants.count * 48))))
-    if grants.isEmpty {
-      let empty = NSImageView()
-      empty.image = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: nil)
-      empty.symbolConfiguration = .init(pointSize: 26, weight: .regular)
-      empty.contentTintColor = .secondaryLabelColor
-      content.place(empty, 237, 79, 42, 34)
-      let prompt = label(L("Add your first folder above."), 13, .regular, .secondaryLabelColor)
-      prompt.alignment = .center
-      content.place(prompt, 16, 42, 484, 24)
-    }
-    for (i, g) in grants.enumerated() {
-      let y = content.bounds.height - CGFloat(i + 1) * 48
-      let source = g.resolve()
-      let location = source?.url
-      let title = label(location?.lastPathComponent ?? L("Folder unavailable"), 13, .medium)
-      title.toolTip = location?.path
-      content.place(title, 0, y + 23, 158, 18)
-      content.place(
-        label(
-          !g.enabled
-            ? L("Paused")
-            : errors.contains(g.id) || source == nil
-              ? L("Could not watch this folder")
-              : ((location?.path ?? "") as NSString).abbreviatingWithTildeInPath, 11,
-          .regular, .secondaryLabelColor), 0, y + 7, 158, 14)
-      #if !QA_PILOT
-        let nested = SettingCheck(
-          checkboxWithTitle: L("Subfolders"), target: self, action: #selector(toggleSubfolders(_:)))
-        nested.state = g.includesSubfolders ? .on : .off
-        nested.tag = i
-        nested.toolTip = L("Include subfolders") + " · " + title.stringValue
-        nested.setAccessibilityLabel(nested.toolTip)
-        content.place(nested, 166, y + 10, 108, 28)
-      #endif
-      for (j, pair) in [
-        (g.enabled ? L("Pause") : L("Resume"), #selector(pause(_:))),
-        (L("Reauthorize"), #selector(renew(_:))),
-        (L("Remove"), #selector(remove(_:))),
-      ].enumerated() {
-        let b = actionButton(pair.0, self, pair.1)
-        if j == 2 { b.contentTintColor = .systemRed }
-        b.setAccessibilityLabel(pair.0 + " " + title.stringValue)
-        b.tag = i
-        content.place(b, [274, 338, 432][j], y + 8, [64, 94, 64][j], 32)
-      }
-    }
-    if content.bounds.height > viewport.height {
-      let scroll = NSScrollView(frame: viewport)
-      scroll.hasVerticalScroller = true
-      scroll.drawsBackground = false
-      scroll.documentView = content
-      view.addSubview(scroll)
-      content.scroll(NSPoint(x: 0, y: max(0, content.bounds.height - viewport.height - offset)))
-    } else {
-      content.frame.origin = viewport.origin
-      view.addSubview(content)
-    }
+
+    view.settingLine(L("Folders"), x: 23, y: 486, width: 230, size: 14, weight: .semibold)
+    let add = NSButton(
+      title: L("Add Folder…"),
+      image: NSImage(systemSymbolName: "plus", accessibilityDescription: nil)!,
+      target: self, action: #selector(folderOptions(_:)))
+    add.bezelStyle = .rounded
+    add.sizeToFit()
+    view.place(add, 544 - add.frame.width, 470, add.frame.width, 32)
+    let folders = view.group(y: 309, height: 156)
+    drawFolders(in: folders, offset: offset)
+
+    let options = view.group(y: 72, height: 218)
+    options.separator(y: 143)
+    options.separator(y: 67)
     #if QA_PILOT
-      view.place(label(L("Safari suggestions · Pilot"), 14, .semibold), 24, 254, 510, 28)
+      options.settingLine(L("Safari suggestions · Pilot"), x: 17, y: 179, width: 410)
     #else
-      let browserY: CGFloat = 275
-      symbol("globe", center: browserY)
-      line(label(L("Suggest in"), 13, .semibold), x: 51, center: browserY, width: 92)
-      for host in PickerHost.allCases {
-        let follow = SettingCheck(
-          checkboxWithTitle: host.label, target: self, action: #selector(changeAssist(_:)))
-        follow.tag = host.rawValue
-        follow.state = follows(host) ? .on : .off
-        follow.font = .systemFont(ofSize: 13, weight: .medium)
-        follow.toolTip =
-          host == .safari
-          ? L("Show beside Safari upload dialogs only")
-          : L("Includes Chrome’s Open File command and web uploads")
-        view.place(follow, host == .safari ? 149 : 252, browserY - 13, 96, 26)
-      }
-      if assistEnabled && !trusted {
-        let grant = actionButton(L("Allow Access…"), self, #selector(openAccessSettings))
+      let rowY: CGFloat = 191
+      options.settingSymbol("rectangle.on.rectangle", x: 28, y: rowY)
+      let access = suggestionAccess
+      options.settingLine(L("Automatic suggestions"), x: 49, y: rowY, width: 178, weight: .medium)
+      let menu = pickerScope.menu(
+        target: self, action: #selector(changeScope(_:)), individualBrowsers: true)
+      options.place(menu, 344, rowY - 14, 165, 28)
+      if access.needsPermission {
+        let grant = button(L("System Settings…"), self, #selector(openAccessSettings))
         grant.contentTintColor = .controlAccentColor
-        view.place(grant, 382, browserY - 17, 163, 34)
-      } else if trusted && assistEnabled {
-        symbol("checkmark.circle.fill", x: 514, center: browserY, tint: .systemGreen)
+        grant.toolTip = Bundle.main.bundleURL.path
+        options.place(grant, 353, 152, 156, 28)
+      } else if access == .active {
+        options.settingSymbol("checkmark.circle.fill", x: 323, y: rowY, tint: .systemGreen)
       }
+      let detail: String
+      switch access {
+      case .off: detail = L("Use Suggested Files from the menu bar or with a shortcut.")
+      case .pending: detail = L("Allow QuickAttach in Privacy & Security.")
+      case .restore: detail = L("Paused. If on, remove and re-add QuickAttach.")
+      case .active:
+        switch pickerScope {
+        case .allApps: detail = L("Suggestions are on in Finder and system file dialogs.")
+        case .browsers: detail = L("Suggestions appear in Safari and Chrome.")
+        default: detail = access.detail
+        }
+      }
+      options.settingLine(
+        detail, x: 49, y: 166, width: access.needsPermission ? 305 : 462, size: 12,
+        color: access.needsPermission ? .labelColor : .secondaryLabelColor)
     #endif
-    let info =
-      !assistEnabled
-      ? L("Browser suggestions require Accessibility access.")
-      : !trusted
-        ? L("Allow QuickAttach in Privacy & Security.")
-        : L("Pick a suggestion, then confirm in the browser.")
-    let help = label(info, 12, .regular, .secondaryLabelColor)
-    line(help, x: 51, center: 251, width: 487)
-    let shortcutY: CGFloat = 205
-    symbol("keyboard", center: shortcutY)
-    line(label(L("Shortcut"), 13, .semibold), x: 51, center: shortcutY, width: 94)
-    let shortcut = shortcutTitles[shortcutIndex]
-    let key = actionButton(shortcut, self, #selector(chooseKey(_:)))
-    key.setAccessibilityLabel(L("Shortcut, %@", shortcut))
-    key.toolTip = L("Or click the paper clip in the menu bar.")
-    key.showsChevron = true
-    view.place(key, 151, shortcutY - 14, 105, 28)
-    if conflict {
-      symbol("exclamationmark.triangle.fill", x: 263, center: shortcutY, tint: .systemOrange)
-      line(
-        label(L("Shortcut in use. Choose another."), 12, .medium), x: 291, center: shortcutY,
-        width: 245)
-    }
-    let compare = SettingCheck(
+    options.settingSymbol("rectangle.split.2x1", x: 28, y: 116)
+    let compare = NSButton(
       checkboxWithTitle: L("Compare PDFs locally"), target: self,
       action: #selector(toggleCompare(_:)))
     compare.state = defaults.bool(forKey: "compare") ? .on : .off
-    let compareY: CGFloat = 163
-    symbol("rectangle.split.2x1", center: compareY)
-    view.place(compare, 51, compareY - 13, 425, 26)
-    line(
-      label(
-        L("Only when you compare. Up to 25 MiB and 30 pages per PDF."), 12, .regular,
-        .secondaryLabelColor), x: 51, center: compareY - 24, width: 470)
-    let privacyY: CGFloat = 101
+    options.place(compare, 49, 104, 445, 24)
+    options.settingLine(
+      L("Only when you compare. Up to 25 MiB and 30 pages per PDF."),
+      x: 49, y: 91, width: 462, size: 12, color: .secondaryLabelColor)
     if updates.enabled {
-      symbol("arrow.triangle.2.circlepath", center: privacyY)
-      let automatic = SettingCheck(
-        checkboxWithTitle: L("Automatically check for updates"),
-        target: self, action: #selector(setAutomaticUpdates(_:)))
+      options.settingSymbol("arrow.triangle.2.circlepath", x: 28, y: 34)
+      let automatic = NSButton(
+        checkboxWithTitle: L("Automatically check for updates"), target: self,
+        action: #selector(setAutomaticUpdates(_:)))
       automatic.state = updates.automatic ? .on : .off
-      automatic.toolTip = L("Check GitHub daily. Download only when you choose to update.")
-      view.place(automatic, 51, privacyY - 13, 390, 26)
+      automatic.toolTip = L(
+        "Show a reminder for new versions. Download only when I choose to update.")
+      options.place(automatic, 49, 22, 268, 24)
+      let check = button(L("Check for Updates…"), self, #selector(checkForUpdates))
+      check.contentTintColor = .controlAccentColor
+      options.place(check, 331, 18, 178, 32)
     } else {
-      symbol("lock", center: privacyY)
-      line(
-        label(
-          L("QuickAttach keeps files and suggestions on this Mac."), 12, .regular,
-          .secondaryLabelColor), x: 51, center: privacyY, width: 486)
+      options.settingSymbol("lock", x: 28, y: 34)
+      options.settingLine(
+        L("QuickAttach keeps files and suggestions on this Mac."),
+        x: 49, y: 34, width: 452, size: 12, color: .secondaryLabelColor)
     }
-    for (i, item) in [
+    view.place(
+      glyph(L("More Actions"), "ellipsis.circle", self, #selector(settingsOptions(_:))), 19, 20, 32,
+      32)
+    let version =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    view.settingLine(
+      "QuickAttach " + version, x: 58, y: 36, width: 236, size: 12, color: .secondaryLabelColor)
+    let recent = NSButton(title: L("Suggested Files"), target: self, action: #selector(showFiles))
+    recent.bezelStyle = .rounded
+    view.place(recent, 404, 20, 140, 32)
+  }
+
+  private func drawFolders(in card: NSView, offset: CGFloat) {
+    let scroll = NSScrollView(frame: card.bounds.insetBy(dx: 3, dy: 3))
+    scroll.drawsBackground = false
+    if grants.count > 3 { FileScroller.install(in: scroll) }
+    let content = NSView(
+      frame: CGRect(
+        x: 0, y: 0, width: scroll.contentSize.width,
+        height: max(150, CGFloat(grants.count * 50))))
+    if grants.isEmpty {
+      content.settingSymbol("folder.badge.plus", x: content.bounds.midX, y: 91)
+      let empty = label(L("Add your first folder above."), 13, .regular, .secondaryLabelColor)
+      empty.alignment = .center
+      content.place(empty, 12, 47, content.bounds.width - 24, 22)
+    }
+    for (i, g) in grants.enumerated() {
+      let y = content.bounds.height - CGFloat(i * 50) - 25
+      let source = g.resolve()
+      let unavailable = errors.contains(g.id) || source == nil
+      let location = source?.url
+      let title = location?.lastPathComponent ?? L("Folder unavailable")
+      if i > 0 { content.separator(y: y + 25) }
+      let symbol =
+        !g.enabled ? "pause.circle" : unavailable ? "exclamationmark.triangle" : "folder.fill"
+      content.settingSymbol(
+        symbol, x: 25, y: y,
+        tint: !g.enabled ? .secondaryLabelColor : unavailable ? .systemOrange : .systemBlue)
+      let name = label(title, 13, .medium)
+      name.toolTip = location?.path
+      name.centerLine(x: 46, y: y + 9, width: 178)
+      content.addSubview(name)
+      let subtitle =
+        !g.enabled
+        ? L("Paused")
+        : unavailable
+          ? L("Could not watch this folder")
+          : ((location?.path ?? "") as NSString).abbreviatingWithTildeInPath
+      let detail = label(subtitle, 11, .regular, .secondaryLabelColor)
+      detail.toolTip = location?.path
+      detail.centerLine(x: 46, y: y - 9, width: 178)
+      content.addSubview(detail)
+      #if !QA_PILOT
+        let nested = NSButton(
+          checkboxWithTitle: L("Subfolders"), target: self, action: #selector(toggleSubfolders(_:)))
+        nested.state = g.includesSubfolders ? .on : .off
+        nested.tag = i
+        nested.toolTip = L("Include subfolders") + " · " + title
+        nested.setAccessibilityLabel(nested.toolTip)
+        content.place(nested, 232, y - 12, 119, 24)
+      #endif
+      let option = !g.enabled ? L("Resume") : unavailable ? L("Reauthorize") : L("Pause")
+      let action = button(
+        option, self, g.enabled && unavailable ? #selector(renew(_:)) : #selector(pause(_:)))
+      action.tag = i
+      action.setAccessibilityLabel(option + " " + title)
+      action.contentTintColor =
+        g.enabled && !unavailable ? .secondaryLabelColor : .controlAccentColor
+      content.place(action, 354, y - 14, 103, 28)
+      let remove = glyph(L("Remove") + " " + title, "minus.circle", self, #selector(remove(_:)))
+      remove.tag = i
+      content.place(remove, 462, y - 14, 32, 28)
+    }
+    scroll.documentView = content
+    card.addSubview(scroll)
+    content.scroll(
+      NSPoint(x: 0, y: max(0, content.bounds.height - scroll.contentSize.height - offset)))
+  }
+
+  @objc private func folderOptions(_ b: NSButton) {
+    let menu = NSMenu()
+    for preset in SourcePreset.allCases {
+      let item = menu.addItem(
+        withTitle: preset.title + "…", action: #selector(choosePreset(_:)), keyEquivalent: "")
+      item.image = NSImage(systemSymbolName: preset.symbol, accessibilityDescription: nil)
+      item.target = self
+      item.tag = preset.rawValue
+    }
+    menu.addItem(.separator())
+    menu.addItem(
+      withTitle: L("Other Folder") + "…", action: #selector(addFolder), keyEquivalent: ""
+    ).target = self
+    menu.popUp(positioning: nil, at: .zero, in: b)
+  }
+  @objc private func choosePreset(_ item: NSMenuItem) {
+    if let url = SourcePreset(rawValue: item.tag)?.folder { choose(nil, initial: url) }
+  }
+  @objc private func settingsOptions(_ b: NSButton) {
+    let menu = NSMenu()
+    for (title, action) in [
       (L("Clear History…"), #selector(clear)), (L("Reset App…"), #selector(resetAll)),
-      (L("Quit"), #selector(quit)),
-      (L("Recent Files"), #selector(showFiles)),
-    ].enumerated() {
-      view.place(
-        actionButton(item.0, self, item.1), [17, 126, 329, 410][i], 24, [110, 110, 80, 111][i], 34)
+      (L("Quit QuickAttach"), #selector(quit)),
+    ] {
+      menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
     }
+    menu.popUp(positioning: nil, at: .zero, in: b)
   }
-  @objc func changeAssist(_ sender: NSButton) {
-    guard let host = PickerHost(rawValue: sender.tag) else { return }
-    defaults.set(sender.state == .on, forKey: host.preference)
-    attachment.sync()
+  @objc func changeScope(_ sender: NSPopUpButton) {
+    guard let scope = PickerScope(selection: sender), scope != pickerScope else { return }
+    let wasEnabled = assistEnabled
+    // Revoke active click leases even if the same process is still included.
+    attachment.stop()
+    scope.save(in: defaults)
     updateAccess()
+    if !wasEnabled && suggestionAccess.needsPermission { openAccessSettings() }
+    if trusted && assistEnabled { attachment.start() }
     drawSettings()
-    if sender.state == .on && !trusted {
-      let alert = NSAlert()
-      alert.messageText = L("Allow browser suggestions?")
-      alert.informativeText = L(
-        "Accessibility lets QuickAttach read and control other apps. It uses this access to find file dialogs and select files. You always confirm. You can keep using the manual panel without access."
-      )
-      alert.addButton(withTitle: L("Continue"))
-      alert.addButton(withTitle: L("Not Now"))
-      alert.beginSheetModal(for: settings) { response in
-        if response == .alertFirstButtonReturn {
-          self.requestAssist()
-        } else {
-          defaults.set(false, forKey: host.preference)
-          self.updateAccess()
-          self.drawSettings()
-        }
-      }
-    }
-  }
-  @objc func requestAssist() {
-    #if !QA_PILOT && !QA_SMOKE && !QA_BENCH && !QA_DRAG
-      guard assistEnabled, !trusted else { return }
-      let options =
-        [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-      _ = AXIsProcessTrustedWithOptions(options)
-      updateAccess()
-    #endif
   }
   @objc func openAccessSettings() {
     #if !QA_PILOT && !QA_SMOKE && !QA_BENCH && !QA_DRAG
-      guard assistEnabled, !trusted else { return }
+      updateAccess()
+      guard suggestionAccess.needsPermission else { return }
+      // AX's optional prompt can be suppressed after a prior request.
+      // An explicit settings button should always open the privacy pane.
+      if panel.isVisible {
+        previous = nil
+        dismiss()
+      }
       let url = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-      if !NSWorkspace.shared.open(url) { requestAssist() }
+      if NSWorkspace.shared.open(url) {
+        accessGuide.begin()
+      } else {
+        // Keep the system prompt as a fallback if the privacy link fails.
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+        _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+        updateAccess()
+      }
     #endif
   }
   @objc func addPreset(_ b: NSButton) {
@@ -370,27 +341,6 @@ extension App {
   }
   @objc func showFiles() { show() }
   @objc func toggleCompare(_ b: NSButton) { defaults.set(b.state == .on, forKey: "compare") }
-  private var shortcutTitles: [String] { HotKey.keys.map { "⌥⇧" + $0 } + [L("Off")] }
-  private var shortcutIndex: Int {
-    let index = defaults.integer(forKey: "hot")
-    return (0...HotKey.keys.count).contains(index) ? index : 0
-  }
-  @objc func chooseKey(_ b: NSButton) {
-    let menu = NSMenu()
-    let index = shortcutIndex
-    for (i, title) in shortcutTitles.enumerated() {
-      let item = menu.addItem(withTitle: title, action: #selector(changeKey(_:)), keyEquivalent: "")
-      item.target = self
-      item.tag = i
-      item.state = i == index ? .on : .off
-    }
-    menu.popUp(positioning: menu.item(at: index), at: NSPoint(x: 0, y: b.bounds.maxY), in: b)
-  }
-  @objc func changeKey(_ item: NSMenuItem) {
-    defaults.set(item.tag, forKey: "hot")
-    register()
-    drawSettings()
-  }
   func apply() {
     defaults.set(try? JSONEncoder().encode(grants), forKey: "sources")
     configure()
@@ -426,7 +376,8 @@ extension App {
       p.prompt = L("Add Folder")
       p.message = L("Choose a folder for suggestions.")
       let nested = NSButton(checkboxWithTitle: L("Include subfolders"), target: nil, action: nil)
-      nested.state = (i.map { grants[$0].includesSubfolders } ?? true) ? .on : .off
+      nested.state =
+        (i.map { grants[$0].includesSubfolders } ?? Grant.defaultSubfolders) ? .on : .off
       nested.sizeToFit()
       p.accessoryView = nested
       p.isAccessoryViewDisclosed = true
@@ -460,7 +411,7 @@ extension App {
   @objc func resetAll() { wipe(true) }
   func wipe(_ reset: Bool) {
     let alert = NSAlert()
-    alert.messageText = reset ? L("Reset QuickAttach?") : L("Clear recent files?")
+    alert.messageText = reset ? L("Reset QuickAttach?") : L("Clear suggestion history?")
     alert.informativeText =
       (reset
         ? L("This removes folder access bookmarks and resets your settings. ")
@@ -477,6 +428,8 @@ extension App {
         for key in FirstRun.preferenceKeys {
           defaults.removeObject(forKey: key)
         }
+        defaults.removeObject(forKey: "hadBrowserAccess")
+        self.bindings.reset()
         self.updates.reset()
         self.updateAccess()
         self.register()

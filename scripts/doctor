@@ -16,5 +16,9 @@ if command -v rustup >/dev/null; then
     rustup target list --installed
   else echo 'Missing pinned toolchain'; fi
 else command -v cargo && cargo -V; command -v rustc && rustc -Vv; fi
-security find-identity -v -p codesigning | tail -1
+if security find-identity -p codesigning | grep -F '"QuickAttach Code Signing 2026"' >/dev/null; then
+  echo "QuickAttach signing identity present. The release build checks its fingerprint."
+else
+  echo "No maintainer identity. Use scripts/build --debug for local development."
+fi
 for f in Cargo.lock Package.resolved; do [[ ! -f $f ]] || echo "found $f"; done

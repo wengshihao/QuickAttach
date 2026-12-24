@@ -13,12 +13,24 @@ case "${1:---build}" in
     codesign --force --options runtime --sign - "$app"
     ;;
   IconView|ColumnView|ListView)
-    log="$dir/$1.log"
+    if [[ $# -gt 2 || ( $# -eq 2 && $2 != --scroll && $2 != --mixed ) ]]; then
+      echo "Expected an optional --scroll or --mixed flag" >&2
+      exit 2
+    fi
+    log="$dir/$1${2:-}.log"
     : > "$log"
-    open -W --stdout "$log" --stderr "$dir/$1.err" "$app" --args "$1"
+    open -W --stdout "$log" --stderr "$dir/$1.err" "$app" --args "$@"
     cat "$log"
-    grep -q "^$1 nested verified NSOpenPanelURL true view preserved true" "$log"
-    grep -q "^$1 replace verified NSOpenPanelURL true view preserved true" "$log"
+    if [[ ${2:-} == --scroll ]]; then
+      for step in down up nearby; do
+        grep -q "^$1 $step verified NSOpenPanelURL true view preserved true" "$log"
+        grep -q "^$1 $step revealed true" "$log"
+      done
+    else
+      for step in nested replace child sibling; do
+        grep -q "^$1 $step verified NSOpenPanelURL true view preserved true" "$log"
+      done
+    fi
     ;;
-  *) echo "Usage: scripts/view-check [--build|--built|IconView|ColumnView|ListView]" >&2; exit 2 ;;
+  *) echo "Usage: scripts/view-check [--build|--built|{IconView|ColumnView|ListView} [--scroll|--mixed]]" >&2; exit 2 ;;
 esac

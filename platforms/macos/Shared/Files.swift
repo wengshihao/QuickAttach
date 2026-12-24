@@ -13,6 +13,9 @@ public struct Stamp: Equatable {
     change = st.st_ctimespec.tv_sec
     changeNS = st.st_ctimespec.tv_nsec
   }
+  public func sameContentStamp(as other: Stamp) -> Bool {
+    key == other.key && size == other.size && modified == other.modified && mtimeNS == other.mtimeNS
+  }
   public static func read(_ url: URL, directory: Bool = false) -> Stamp? {
     var s = stat()
     guard lstat(url.path, &s) == 0, s.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG),

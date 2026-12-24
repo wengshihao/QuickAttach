@@ -10,11 +10,6 @@ struct Placement: Equatable {
   static let rowStep: CGFloat = 56
   static let visibleCount = 5
   static let fixedHeight: CGFloat = 44  // Header and bottom inset, excluding last row gap.
-  static let hintHeight: CGFloat = 32
-  var hasFooter: Bool {
-    !horizontal && frame.height >= Self.fixedHeight + Self.rowStep + Self.hintHeight
-  }
-
   static func suggestions(
     of ax: CGRect, primaryHeight: CGFloat, visible: [CGRect], count total: Int,
     actionButtons: [CGRect] = []
@@ -39,11 +34,13 @@ struct Placement: Equatable {
     let right = screen.maxX - sheet.maxX
     let below = sheet.minY - screen.minY
     let above = screen.maxY - sheet.maxY
-    // Prefer the right near center. Follow the larger margin when moved.
-    for onRight in right + 12 >= left ? [true, false] : [false, true] {
+    // A few pixels of movement shouldn't flip a full-width panel to the
+    // other side. Prefer the right until space becomes constrained.
+    let preferRight = right >= 300 + gap || right + 12 >= left
+    for onRight in [preferRight, !preferRight] {
       let width = min(300, floor((onRight ? right : left) - gap))
       guard width >= 180 else { continue }
-      let height = min(screen.height, CGFloat(count) * rowStep + fixedHeight + hintHeight)
+      let height = min(screen.height, CGFloat(count) * rowStep + fixedHeight)
       let x = onRight ? sheet.maxX + gap : sheet.minX - gap - width
       let y = min(screen.maxY - height, max(screen.minY, sheet.maxY - height))
       return Placement(frame: CGRect(x: x, y: y, width: width, height: height))
@@ -65,7 +62,7 @@ struct Placement: Equatable {
     // action area and toolbar and allow a one-click swap to uncover either edge.
     let inset = screen.insetBy(dx: 8, dy: 8)
     let width = min(208, inset.width)
-    let natural = CGFloat(count) * rowStep + fixedHeight + hintHeight
+    let natural = CGFloat(count) * rowStep + fixedHeight
     let minimum = min(rowStep + fixedHeight, inset.height)
     let controls = actionButtons.map(appKit).filter {
       $0.intersects(sheet) && $0.intersects(screen)
@@ -81,14 +78,11 @@ struct Placement: Equatable {
     }
     bottom = min(bottom, inset.maxY - minimum)
     top = max(top, bottom + minimum)
-    // A hint must never displace the last usable file or cover the confirmation controls.
-    let padding =
-      fixedHeight + (top - bottom >= fixedHeight + rowStep + hintHeight ? hintHeight : 0)
-    let slots = max(1, floor((top - bottom - padding) / rowStep))
-    let height = min(natural, top - bottom, padding + slots * rowStep)
+    let slots = max(1, floor((top - bottom - fixedHeight) / rowStep))
+    let height = min(natural, top - bottom, fixedHeight + slots * rowStep)
     let x1 = inset.minX
     let x2 = inset.maxX - width
-    let nearLeft = left >= right
+    let nearLeft = !preferRight
     let frame = CGRect(x: nearLeft ? x1 : x2, y: top - height, width: width, height: height)
     let other = CGRect(x: nearLeft ? x2 : x1, y: top - height, width: width, height: height)
     return Placement(frame: frame, alternate: other)

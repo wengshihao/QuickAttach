@@ -18,7 +18,12 @@ private func subfolderChecks(_ base: URL) throws {
   old.removeValue(forKey: "subfolders")
   let legacy = try JSONDecoder().decode(
     Grant.self, from: JSONSerialization.data(withJSONObject: old))
-  precondition(!legacy.includesSubfolders && legacy.resolve() == root)
+  precondition(legacy.includesSubfolders && legacy.resolve() == root)
+  var optedOut = legacy
+  optedOut.enabled = false
+  optedOut.includesSubfolders = false
+  let disabled = try JSONDecoder().decode(Grant.self, from: JSONEncoder().encode(optedOut))
+  precondition(!disabled.enabled && !disabled.includesSubfolders)
   for name in [".secret", "Document.app", "Photo.download"] {
     let skip = path.appendingPathComponent(name, isDirectory: true)
     try fm.createDirectory(at: skip, withIntermediateDirectories: false)
@@ -40,7 +45,9 @@ private func subfolderChecks(_ base: URL) throws {
   let book = rows.first { $0.name == "Budget.xlsx" }!
   precondition(files(tree, false).map(\.name) == ["Report.pdf"])
   precondition(PickerRules.eligible(book, grants: [grant]))
-  precondition(!PickerRules.eligible(book, grants: [legacy]))
+  precondition(PickerRules.eligible(book, grants: [legacy]))
+  optedOut.enabled = true
+  precondition(!PickerRules.eligible(book, grants: [optedOut]))
   precondition(tree.directory(at: book.source.url.path) == book.source)
   for suffix in ["/../", "/Outside", "/客户/Loop", "/.secret", "/Document.app", "-other"] {
     precondition(tree.directory(at: root.url.path + suffix) == nil)
@@ -119,6 +126,12 @@ private func pickerChecks(_ root: URL) throws {
   precondition(PickerHost(bundle: "com.apple.Safari", app: "Safari.app") == .safari)
   precondition(PickerHost(bundle: "com.google.Chrome.helper", app: "Google Chrome.app") == nil)
   precondition(PickerHost(bundle: "com.google.Chrome", app: "Safari.app") == nil)
+  precondition(
+    PickerHost(bundle: "com.google.Chrome", app: "Chrome 工作.app", executable: "Google Chrome")
+      == .chrome)
+  precondition(
+    PickerHost(bundle: "com.google.Chrome.helper", app: "Chrome.app", executable: "Google Chrome")
+      == nil)
   precondition(PickerPane.Kind(role: "AXList", identifier: "IconView") == .icons)
   precondition(PickerPane.Kind(role: "AXOutline", identifier: "ListView") == .list)
   precondition(PickerPane.Kind(role: "AXBrowser", identifier: "ColumnView") == .columns)
@@ -131,9 +144,18 @@ private func pickerChecks(_ root: URL) throws {
   precondition(deadline == 10.32 && PickerTiming.deadline(.chrome, observedAt: 10) == 10)
   precondition(PickerTiming.retries.reduce(0, +) < PickerTiming.fallback)
   precondition(PickerHost.chrome.accepts(title: "打开", prompt: false))
+  precondition(PickerHost.chrome.accepts(title: "  Open…\n", prompt: false))
+  precondition(PickerHost.chrome.accepts(title: "開く", prompt: false))
+  precondition(PickerHost.chrome.accepts(title: "Öffnen", prompt: false))
+  precondition(!PickerHost.chrome.accepts(title: "Open Folder", prompt: false))
+  precondition(!PickerHost.chrome.accepts(title: "Choose", prompt: false))
   precondition(!PickerHost.chrome.accepts(title: "上传", prompt: true))
   precondition(!PickerHost.chrome.accepts(title: "保存", prompt: false))
   precondition(PickerHost.safari.accepts(title: "上传", prompt: true))
+  precondition(PickerHost.uploadPrompt(" Choose Files\nto Upload: "))
+  precondition(PickerHost.uploadPrompt("選取檔案來上傳"))
+  precondition(!PickerHost.uploadPrompt("Choose a Folder to Upload"))
+  precondition(!PickerHost.uploadPrompt("Save File"))
   precondition(!PickerHost.safari.accepts(title: "上传", prompt: false))
   precondition(!PickerHost.safari.accepts(title: "打开", prompt: true))
   precondition(!PickerHost.canAttach(confirmEnabled: true, alreadyAttached: false))
@@ -142,29 +164,46 @@ private func pickerChecks(_ root: URL) throws {
   precondition(!PickerHost.canAttach(confirmEnabled: true, alreadyAttached: true))
   precondition(!PickerHost.canAttach(confirmEnabled: nil, alreadyAttached: true))
   precondition(
-    PickerHost.canAttach(confirmEnabled: true, alreadyAttached: true, hasSingleSelection: true))
+    PickerHost.canAttach(confirmEnabled: true, alreadyAttached: true, hasSelection: true))
   precondition(
-    !PickerHost.canAttach(confirmEnabled: true, alreadyAttached: false, hasSingleSelection: true))
+    !PickerHost.canAttach(confirmEnabled: true, alreadyAttached: false, hasSelection: true))
+  precondition(
+    PickerHost.canAttach(
+      confirmEnabled: true, alreadyAttached: false, hasSelection: true, verifiedFile: true))
+  precondition(
+    !PickerHost.canAttach(
+      confirmEnabled: nil, alreadyAttached: false, hasSelection: true, verifiedFile: true))
   precondition(FolderRoute.forDirectory(SourcePreset.downloads.folder!) == .downloads)
   precondition(FolderRoute.forDirectory(SourcePreset.desktop.folder!) == .desktop)
   precondition(FolderRoute.forDirectory(a.source.url) == .custom)
   precondition(FolderRoute.forDirectory(b.source.url) == .custom)
+  func direct(_ folder: URL, options: [(String, URL?)]) -> Int? {
+    let path = DirectoryRoute(destination: folder, volume: nil)!
+    guard let entry = path.anchor(options: options), entry.level == path.folders.count - 1
+    else { return nil }
+    return entry.row
+  }
   let menu: [(String, URL?)] = [("桌面", nil), ("下载", nil), ("桌面 导出", nil)]
-  precondition(PickerRules.destination(SourcePreset.downloads.folder!, options: menu) == 1)
-  precondition(PickerRules.destination(SourcePreset.desktop.folder!, options: menu) == 0)
-  precondition(PickerRules.destination(a.source.url, options: menu) == nil)
-  precondition(PickerRules.destination(b.source.url, options: menu) == 2)
-  precondition(PickerRules.destination(b.source.url, options: menu + menu) == nil)
-  precondition(PickerRules.destination(b.source.url, options: [("桌面 导出", a.source.url)]) == nil)
+  precondition(direct(SourcePreset.downloads.folder!, options: menu) == 1)
+  precondition(direct(SourcePreset.desktop.folder!, options: menu) == 0)
+  precondition(direct(a.source.url, options: menu) == nil)
+  precondition(direct(b.source.url, options: menu) == 2)
+  precondition(direct(b.source.url, options: menu + menu) == nil)
+  precondition(direct(b.source.url, options: [("桌面 导出", a.source.url)]) == nil)
   precondition(
-    PickerRules.destination(b.source.url, options: menu + [("Other", b.source.url)]) == 3)
+    direct(b.source.url, options: menu + [("Other", b.source.url)]) == 3)
   let folder = PickerRules.directory(b)!
   precondition(folder == b.source.url.path + "/" && !folder.contains(b.name))
-  precondition(PickerRules.exactDirectory(b.source.url.path, folder))
-  precondition(PickerRules.exactDirectory(folder, folder))
-  for bad in [folder + b.name, folder + "../", folder + "x", "file://" + folder] {
-    precondition(!PickerRules.exactDirectory(bad, folder))
-  }
+  let figures = b.source.url.appendingPathComponent("figures", isDirectory: true)
+  let old = figures.appendingPathComponent("old", isDirectory: true)
+  let other = b.source.url.appendingPathComponent("fig", isDirectory: true)
+  precondition(route.commonAncestor(of: old) == baseIndex + 1)
+  precondition(route.commonAncestor(of: a.source.url) == baseIndex)
+  precondition(DirectoryRoute.restoredSelection(figures, prior: nil, origin: old, parent: b.source.url))
+  precondition(DirectoryRoute.restoredSelection(b.url, prior: b.url, origin: b.source.url, parent: b.source.url))
+  precondition(!DirectoryRoute.restoredSelection(other, prior: nil, origin: old, parent: b.source.url))
+  precondition(!DirectoryRoute.restoredSelection(b.url, prior: a.url, origin: old, parent: b.source.url))
+  precondition(!DirectoryRoute.restoredSelection(old, prior: nil, origin: old, parent: b.source.url))
   let (_, control) = try fixture("line\nbreak")
   precondition(PickerRules.directory(control) == nil)
   precondition(a.name == b.name && a.id != b.id)
@@ -201,6 +240,7 @@ func runSmoke(_ app: App) {
   pb.setString("fixture", forType: .string)
   let fn = app.index.update
   var step = 0
+  var original: File?
   func pass(_ text: String) {
     print("PASS", text)
     fflush(stdout)
@@ -215,7 +255,12 @@ func runSmoke(_ app: App) {
     )?.frame
   }
   let sheet = CGRect(x: 495, y: 331, width: 880, height: 448)
-  precondition(place(sheet) == CGRect(x: 1385, y: 505, width: 300, height: 244))
+  precondition(place(sheet) == CGRect(x: 1385, y: 537, width: 300, height: 212))
+  precondition(place(sheet.offsetBy(dx: 125, dy: 0))!.minX == sheet.maxX + 135)
+  let maximized = Placement.suggestions(
+    of: CGRect(x: 0, y: 30, width: 1870, height: 1020), primaryHeight: 1080, visible: screens,
+    count: 6)!
+  precondition(maximized.frame.maxX == 1862 && maximized.alternate?.minX == 8)
   precondition(place(sheet.offsetBy(dx: -1650, dy: -50))!.maxX < 0)
   precondition(place(sheet.offsetBy(dx: 490, dy: 0))!.maxX < sheet.minX + 490)
   precondition(place(CGRect(x: -80, y: 100, width: 880, height: 448))!.minX == 810)
@@ -273,7 +318,7 @@ func runSmoke(_ app: App) {
       step = 1
       app.show()
       app.importImage(pb)
-      precondition(app.message == L("Check the clipboard and paste access."))
+      precondition(app.message == L("No image on the clipboard"))
       pass("empty image request, first stable snapshot")
       try! Data([1]).write(to: source.appendingPathComponent("C.crdownload"))
       try! Data([1]).write(to: new, options: .atomic)
@@ -282,15 +327,17 @@ func runSmoke(_ app: App) {
     case 1 where rows.count == 2:
       step = 2
       precondition(rows[0].file.name == "B.txt" && rows[0].pick.reasons.contains("observed"))
-      precondition(app.current.count == 1 && app.current.first?.file.name == "A.txt")
-      pass("FSEvents old-mtime arrival, no partial, pinned visible row")
-      app.refresh()
+      precondition(app.current.count == 2)
+      let index = app.current.firstIndex(where: { $0.file.name == "B.txt" })!
+      app.select(index)
+      original = app.selectedFile
+      pass("FSEvents old-mtime arrival, no partial, live visible list")
       try! Data([2]).write(to: new, options: .atomic)
-    case 2 where rows.first?.file != app.selectedFile:
+    case 2 where rows.first?.file != original:
       step = 3
-      precondition(app.selectedFile?.name == "B.txt" && !app.resolve(app.selectedFile!))
-      pass("stale delivery blocked, no selection substitution")
-      app.refresh()
+      precondition(app.selectedFile == nil && !app.resolve(original!))
+      precondition(app.current.contains(where: { $0.file == rows[0].file }))
+      pass("replacement shown automatically, no selection substitution")
       let bytes = try! Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]))
       pb.clearContents()
       pb.setData(bytes, forType: .png)

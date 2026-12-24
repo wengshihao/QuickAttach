@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 import plistlib
 import subprocess
+import tempfile
 
 
 def require(condition, message):
@@ -21,6 +22,8 @@ def output(*command):
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--distribution", action="store_true")
+parser.add_argument("--official", action="store_true",
+                    help="Require the project's pinned app signing identity")
 parser.add_argument("app", type=Path, nargs="?", default=Path("dist/QuickAttach.app"))
 args = parser.parse_args()
 app = args.app.absolute()
@@ -36,7 +39,8 @@ for path in app.rglob("*"):
     files.add(str(path.relative_to(app)))
     total += path.stat().st_size
 translations = {}
-usage_keys = {"NSDownloadsFolderUsageDescription", "NSDesktopFolderUsageDescription"}
+usage_keys = {"NSDownloadsFolderUsageDescription", "NSDesktopFolderUsageDescription",
+              "NSDocumentsFolderUsageDescription"}
 for language in ("en", "zh-Hans"):
     resource = Path("Resources") / f"{language}.lproj" / "Localizable.strings"
     packaged = root / resource
@@ -91,6 +95,22 @@ subprocess.run(["codesign", "--verify", "--strict", app], check=True)
 signature = output("codesign", "-dvv", app)
 require("runtime)" in signature and "Identifier=app.quickattach.local\n" in signature,
         "Check signing identifier and hardened runtime")
+if args.official:
+    with tempfile.TemporaryDirectory() as directory:
+        prefix = Path(directory) / "cert-"
+        subprocess.run(["codesign", "-d", f"--extract-certificates={prefix}", app], check=True,
+                       stderr=subprocess.DEVNULL)
+        leaf = Path(directory) / "cert-0"
+        require(leaf.is_file(), "Missing signing certificate. Ad hoc builds cannot be released.")
+        der = leaf.read_bytes()
+    require(hashlib.sha256(der).hexdigest() == info.get("QACodeSigningCertificateSHA256"),
+            "Wrong QuickAttach signing certificate")
+    # A custom designated requirement could change the identity used for permissions.
+    expected = ('designated => identifier "app.quickattach.local" and certificate leaf = H"'
+                + hashlib.sha1(der).hexdigest() + '"')
+    require(expected in output("codesign", "-d", "-r-", app).splitlines(),
+            "Unexpected designated requirement. Check signing identity continuity.")
+    print("QuickAttach signing certificate and designated requirement verified")
 print(f"Local checks passed: {info['CFBundleShortVersionString']} ({info['CFBundleVersion']}), "
       f"{total} bytes, {output('lipo', '-archs', binary).strip()}", flush=True)
 print("Executable SHA-256", hashlib.sha256(binary.read_bytes()).hexdigest(), flush=True)

@@ -118,7 +118,7 @@ struct FileColumns {
 }
 
 struct FileFace {
-  enum State { case idle, selected, working, verified, warning }
+  enum State { case idle, selected, pressed, verified }
   let icon: NSImage
   let name: String, folder: String, time: String, size: String, detail: String
   init(_ item: Candidate, folder: String) {
@@ -137,8 +137,7 @@ struct FileFace {
     let mark: String?
     switch state {
     case .verified: (accent, mark) = (.systemGreen, "checkmark.circle")
-    case .warning: (accent, mark) = (.systemOrange, "exclamationmark.triangle")
-    case .working: (accent, mark) = (.controlAccentColor, "ellipsis.circle")
+    case .pressed: (accent, mark) = (.controlAccentColor, nil)
     case .selected: (accent, mark) = (.controlAccentColor, "checkmark.circle")
     case .idle: (accent, mark) = (.controlAccentColor, nil)
     }

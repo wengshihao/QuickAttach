@@ -1,5 +1,19 @@
 import AppKit
 
+enum UpdateSchedule {
+  static let interval: TimeInterval = 3600
+  static let reminder: TimeInterval = 24 * 3600
+
+  static func delay(last: Date?, now: Date = Date()) -> TimeInterval {
+    guard let last, last <= now else { return 45 }
+    return max(45, interval - now.timeIntervalSince(last))
+  }
+
+  static func retry(_ failures: Int) -> TimeInterval {
+    min(interval, 600 * Double(1 << min(max(0, failures - 1), 3)))
+  }
+}
+
 final class Updates {
   private weak var app: App?
   private let bundle = Bundle.main
@@ -13,6 +27,10 @@ final class Updates {
     base64Encoded: Bundle.main.object(forInfoDictionaryKey: "QAUpdatePublicKey") as? String ?? "")
   private var panel: UpdatePanel?
   private var timer: Timer?
+  private var reminderTimer: Timer?
+  private var pending: UpdateRelease?
+  private var failures = 0
+  private(set) var availableVersion: String?
   private var request: UpdateDownload?
   private var token = UUID()
   private var offer: UpdateRelease?
@@ -21,6 +39,8 @@ final class Updates {
   private static let autoKey = "automaticallyCheckUpdates"
   private static let lastKey = "lastUpdateCheck"
   private static let skippedKey = "skippedUpdateBuild"
+  private static let laterKey = "remindUpdateBuild"
+  private static let untilKey = "remindUpdateAfter"
 
   init(_ app: App) { self.app = app }
   var enabled: Bool {
@@ -36,15 +56,29 @@ final class Updates {
     get { defaults.object(forKey: Self.autoKey) as? Bool ?? true }
     set {
       defaults.set(newValue, forKey: Self.autoKey)
-      if !newValue && !manual { cancel() }
+      if !newValue {
+        clearPending()
+        availableVersion = nil
+        if !manual { cancel() }
+      }
       schedule()
     }
   }
 
   func reset() {
-    for key in [Self.autoKey, Self.lastKey, Self.skippedKey] { defaults.removeObject(forKey: key) }
+    for key in [Self.autoKey, Self.lastKey, Self.skippedKey, Self.laterKey, Self.untilKey] {
+      defaults.removeObject(forKey: key)
+    }
+    failures = 0
+    clearPending()
+    availableVersion = nil
     cancel()
     schedule()
+  }
+
+  func afterWake() {
+    guard enabled, automatic, request == nil, panel == nil else { return }
+    if pending != nil { presentWhenReady() } else { schedule() }
   }
 
   func schedule() {
@@ -52,9 +86,7 @@ final class Updates {
       timer?.invalidate()
       timer = nil
       guard enabled, automatic else { return }
-      let last = defaults.object(forKey: Self.lastKey) as? Date ?? .distantPast
-      let delay = max(45, min(86400, 86400 + last.timeIntervalSinceNow))
-      later(delay)
+      later(UpdateSchedule.delay(last: defaults.object(forKey: Self.lastKey) as? Date))
     #endif
   }
   private func later(_ delay: TimeInterval) {
@@ -63,15 +95,23 @@ final class Updates {
     timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
       self?.check(manual: false)
     }
-    timer?.tolerance = min(900, delay * 0.1)
+    timer?.tolerance = min(30, delay * 0.1)
   }
   private func display() -> UpdatePanel {
     if let panel { return panel }
     let view = UpdatePanel()
-    view.dismiss = { [weak self] in self?.cancel() }
+    view.dismiss = { [weak self] in
+      guard let self else { return }
+      if let offer = self.offer, self.request == nil {
+        defaults.set(offer.build, forKey: Self.laterKey)
+        defaults.set(Date().addingTimeInterval(UpdateSchedule.reminder), forKey: Self.untilKey)
+      }
+      self.cancel()
+    }
     view.skip = { [weak self] in
       guard let self, let offer = self.offer else { return }
       defaults.set(offer.build, forKey: Self.skippedKey)
+      self.availableVersion = nil
       self.cancel()
     }
     view.accept = { [weak self] in self?.download() }
@@ -86,10 +126,12 @@ final class Updates {
     panel?.window.close()
     panel = nil
     offer = nil
+    manual = false
+    if timer?.isValid != true { schedule() }
   }
 
   func check(manual: Bool) {
-    guard enabled, let app, let key else { return }
+    guard enabled, app != nil, let key else { return }
     if manual, let panel {
       NSApp.activate(ignoringOtherApps: true)
       panel.window.makeKeyAndOrderFront(nil)
@@ -97,13 +139,14 @@ final class Updates {
     }
     if !manual {
       guard automatic else { return }
-      guard app.canInterruptForUpdate, panel == nil, request == nil else {
+      guard panel == nil, request == nil else {
         later(300)
         return
       }
     }
     self.manual = manual
     if manual {
+      clearPending()
       display().show(
         L("Checking for updates…"), L("Looking for a new QuickAttach release on GitHub."),
         cancel: L("Cancel"))
@@ -126,6 +169,9 @@ final class Updates {
   private func checked(_ result: Result<UpdateRelease, Error>) {
     do {
       let release = try result.get()
+      failures = 0
+      clearPending()
+      availableVersion = nil
       defaults.set(Date(), forKey: Self.lastKey)
       schedule()
       guard try release.newer(than: version, build: build) else {
@@ -136,24 +182,63 @@ final class Updates {
         }
         return
       }
-      if !manual {
-        guard defaults.integer(forKey: Self.skippedKey) != release.build else { return }
-        guard app?.canInterruptForUpdate == true else {
-          later(300)
+      let skipped = defaults.integer(forKey: Self.skippedKey) == release.build
+      if !skipped { availableVersion = release.version }
+      if manual {
+        showOffer(release)
+      } else if automatic && !skipped {
+        if defaults.integer(forKey: Self.laterKey) == release.build,
+          let until = defaults.object(forKey: Self.untilKey) as? Date,
+          (0...UpdateSchedule.reminder).contains(until.timeIntervalSinceNow)
+        {
           return
         }
+        pending = release
+        presentWhenReady()
       }
-      offer = release
-      let size = ByteCountFormatter.string(fromByteCount: Int64(release.size), countStyle: .file)
-      display().show(
-        L("QuickAttach %@ is available", release.version),
-        L("Version %@ → %@ · %@", version, release.version, size) + "\n"
-          + L("QuickAttach will restart. macOS may ask you to grant access again."),
-        action: L("Update & Restart"), cancel: L("Later"), canSkip: true, manual: false)
     } catch {
       if manual { failure(error) }
-      if (error as? UpdateFailure) != .incompatible { later(6 * 3600) }
+      if (error as? UpdateFailure) != .incompatible {
+        failures += 1
+        #if !QA_PREVIEW
+          later(UpdateSchedule.retry(failures))
+        #endif
+      }
     }
+  }
+
+  private func clearPending() {
+    reminderTimer?.invalidate()
+    reminderTimer = nil
+    pending = nil
+  }
+
+  // Fetch on schedule even during a drag. Defer only the presentation of
+  // the verified offer. Waiting never triggers another network request.
+  private func presentWhenReady() {
+    guard automatic, let pending else { return }
+    guard app?.canInterruptForUpdate == true, panel == nil, request == nil else {
+      #if !QA_PREVIEW
+        reminderTimer?.invalidate()
+        reminderTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) {
+          [weak self] _ in
+          self?.presentWhenReady()
+        }
+      #endif
+      return
+    }
+    clearPending()
+    showOffer(pending)
+  }
+
+  private func showOffer(_ release: UpdateRelease) {
+    offer = release
+    let size = ByteCountFormatter.string(fromByteCount: Int64(release.size), countStyle: .file)
+    display().show(
+      L("QuickAttach %@ is available", release.version),
+      L("Version %@ → %@ · %@", version, release.version, size) + "\n"
+        + L("QuickAttach will restart. macOS may ask you to grant access again."),
+      action: L("Update & Restart"), cancel: L("Later"), canSkip: true, manual: false)
   }
 
   private func download() {
@@ -259,19 +344,51 @@ final class Updates {
         bundle: UpdateRelease.identifier, version: "\(current[0]).\(current[1] + 1).0",
         build: build + 1,
         minimumOS: "14.0", size: 1_540_000, sha256: Data())
+      let now = Date()
+      precondition(UpdateSchedule.delay(last: nil, now: now) == 45)
+      precondition(UpdateSchedule.delay(last: now, now: now) == 3600)
+      precondition(UpdateSchedule.delay(last: now.addingTimeInterval(-1800), now: now) == 1800)
+      precondition(UpdateSchedule.delay(last: now.addingTimeInterval(-3700), now: now) == 45)
+      precondition(UpdateSchedule.delay(last: now.addingTimeInterval(600), now: now) == 45)
+      precondition((1...5).map(UpdateSchedule.retry) == [600, 1200, 2400, 3600, 3600])
+      app!.dragging = true
       checked(.success(fake))
+      precondition(pending?.build == fake.build && panel == nil && availableVersion == fake.version)
+      app!.dragging = false
+      presentWhenReady()
+      precondition(pending == nil && panel != nil)
       let view = panel!.window.contentView!
       capture(view, "update")
-      panel?.skip?()
-      precondition(panel == nil)
+      panel?.dismiss?()
       checked(.success(fake))
+      precondition(panel == nil && availableVersion == fake.version)
+      let newer = UpdateRelease(
+        bundle: fake.bundle, version: "\(current[0]).\(current[1] + 1).1",
+        build: fake.build + 1, minimumOS: fake.minimumOS, size: fake.size, sha256: Data())
+      checked(.success(newer))
+      precondition(offer?.build == newer.build)
+      panel?.dismiss?()
+      defaults.set(Date.distantPast, forKey: Self.untilKey)
+      checked(.success(newer))
+      precondition(offer?.build == newer.build)
+      panel?.skip?()
+      precondition(panel == nil && availableVersion == nil)
+      checked(.success(newer))
       precondition(panel == nil)
       manual = true
-      checked(.success(fake))
-      panel!.downloading(fake.version)
+      checked(.success(newer))
+      panel!.downloading(newer.version)
       panel!.advance(62)
       capture(panel!.window.contentView!, "update-progress")
       reset()
+      app!.dragging = true
+      checked(.success(fake))
+      automatic = false
+      app!.dragging = false
+      presentWhenReady()
+      precondition(pending == nil && panel == nil && availableVersion == nil)
+      reset()
+      print("PASS hourly checks, deferred offer, Later, new build, skip, manual override and off")
     }
   #endif
 }

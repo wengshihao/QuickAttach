@@ -7,7 +7,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 bundle="$tmp/LanguageCheck.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-sed -e '/CFBundleIconFile/d' -e 's/QuickAttach/LanguageCheck/g' -e 's/app.quickattach.local/app.quickattach.language-check/g' platforms/macos/Info.plist > "$bundle/Contents/Info.plist"
+sed -e 's/QuickAttach/LanguageCheck/g' -e 's/app.quickattach.local/app.quickattach.language-check/g' platforms/macos/Info.plist > "$bundle/Contents/Info.plist"
+cp .build/QuickAttach.icns "$bundle/Contents/Resources/LanguageCheck.icns"
 cp -R platforms/macos/Resources/*.lproj "$bundle/Contents/Resources/"
 swiftc -D QA_BENCH -D QA_PREVIEW -I platforms/macos/Bridge -I .build/release -L target/release -lquick_bridge .build/release/Shared.o platforms/macos/App/*.swift research/LanguageCheck.swift -o "$bundle/Contents/MacOS/LanguageCheck"
 codesign --force --sign - "$bundle"

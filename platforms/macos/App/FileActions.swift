@@ -1,181 +1,250 @@
 import AppKit
+import Shared
 
-// Use the same visual language for mouse gestures and keyboard shortcuts.
-// The browser panel is never key, so its hint describes the context menu.
-private final class GestureLabel: NSView {
-  private let caption: NSAttributedString
-  init(_ text: String, small: Bool = false) {
-    caption = NSAttributedString(
-      string: text,
-      attributes: [
-        .font: NSFont.systemFont(ofSize: small ? 10 : 11, weight: .medium),
-        .foregroundColor: NSColor.secondaryLabelColor,
-      ])
-    let w = ceil(caption.size().width) + (small ? 7 : 10)
-    super.init(frame: NSRect(x: 0, y: 0, width: w, height: 19))
-    setAccessibilityElement(false)
-  }
-  required init?(coder: NSCoder) { fatalError() }
-  override func draw(_ dirtyRect: NSRect) {
-    let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
-    NSColor.labelColor.withAlphaComponent(0.06).setFill()
-    shape.fill()
-    NSColor.separatorColor.setStroke()
-    shape.lineWidth = 0.5
-    shape.stroke()
-    // The Return glyph sits above the optical center of its line box.
-    let center = bounds.midY - (caption.string == "↩" ? 1 : 0)
-    caption.draw(
-      at: NSPoint(
-        x: bounds.midX - caption.size().width / 2,
-        y: center - caption.size().height / 2))
-  }
-}
+/// These bindings only run in our own palette. The system file picker keeps
+/// its own Space and Return behavior, including final confirmation.
+enum FileCommand: String, CaseIterable {
+  case preview, finder, compare, copyPath, paste
 
-final class FileActionHint: NSView {
-  func arrange(in rect: CGRect, divider: Bool) {
-    frame = rect
-    reset()
-    let compact = rect.width < 210
-    var gesture = GestureLabel(compact ? L("Right-click") : L("Right-click a file"), small: compact)
-    let preview = label(L("Preview"), compact ? 11 : 11.5, .regular, .secondaryLabelColor)
-    let finder = label(L("Finder"), compact ? 11 : 11.5, .regular, .secondaryLabelColor)
-    func symbol(_ name: String) -> NSImageView {
-      let icon = NSImageView()
-      icon.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-      icon.symbolConfiguration = .init(pointSize: 11, weight: .medium)
-      icon.contentTintColor = .secondaryLabelColor
-      icon.frame.size = NSSize(width: 16, height: 18)
-      return icon
+  var enabledByDefault: Bool { self != .copyPath && self != .paste }
+
+  var title: String {
+    switch self {
+    case .preview: return L("Preview")
+    case .finder: return L("Show in Finder")
+    case .copyPath: return L("Copy File Path")
+    case .paste: return L("Create PNG from Clipboard")
+    case .compare: return L("Compare PDFs…")
     }
-    preview.sizeToFit()
-    finder.sizeToFit()
-    if !compact && gesture.frame.width + preview.frame.width + finder.frame.width + 62 > rect.width
-    {
-      gesture = GestureLabel(L("Right-click"))
+  }
+
+  var symbol: String {
+    switch self {
+    case .preview: return "eye"
+    case .finder: return "folder"
+    case .copyPath: return "doc.on.doc"
+    case .paste: return "clipboard"
+    case .compare: return "rectangle.split.2x1"
     }
-    let expanded = label(L("Show in Finder"), 11.5, .regular, .secondaryLabelColor)
-    if !compact
-      && expanded.intrinsicContentSize.width + gesture.frame.width + preview.frame.width + 70
-        <= rect.width
-    {
-      finder.stringValue = expanded.stringValue
-      finder.sizeToFit()
+  }
+
+  var standard: FileShortcut {
+    switch self {
+    case .preview: return FileShortcut(" ")
+    case .finder: return FileShortcut("\r")
+    case .copyPath: return FileShortcut("c", [.option, .command])
+    case .paste: return FileShortcut("v", [.shift, .command])
+    case .compare: return FileShortcut("d", .command)
     }
-    let labels = gesture.frame.width + preview.frame.width + finder.frame.width
-    let icons = labels + 62 <= rect.width
-    var parts: [(NSView, CGFloat)] = [(gesture, 0)]
-    if icons {
-      parts += [(symbol("eye"), 10), (preview, 3), (symbol("folder"), 12), (finder, 3)]
-    } else {
-      let dot = label("·", 11, .regular, .secondaryLabelColor)
-      dot.sizeToFit()
-      parts += [(preview, 6), (dot, 2), (finder, 2)]
-    }
-    let width = parts.reduce(CGFloat.zero) { $0 + $1.0.frame.width + $1.1 }
-    #if QA_PREVIEW
-      precondition(
-        width <= rect.width, "Action hint exceeds available width: \(width) / \(rect.width)")
-    #endif
-    // Share the outer file margins when there is room. Keep the whole
-    // group centered in a horizontal strip.
-    let extra = divider && icons ? max(0, (rect.width - 30 - width) / 2) : 0
-    var x = (rect.width - width) / 2 - extra
-    for (child, gap) in parts {
-      if gap >= 10 { x += extra }
-      child.frame.origin = CGPoint(x: x + gap, y: (rect.height - child.frame.height) / 2)
-      addSubview(child)
-      x = child.frame.maxX
-    }
-    if divider {
-      let line = NSBox()
-      line.boxType = .separator
-      place(line, 10, rect.height - 1, rect.width - 20, 1)
-    }
-    toolTip = L("Right-click a file to preview it or show it in Finder.")
-    setAccessibilityElement(true)
-    setAccessibilityRole(.staticText)
-    setAccessibilityLabel(toolTip)
   }
 }
 
-// All toolbar items share a text style and centerline. Distribute the
-// visible contents first, then expand the hit areas into the gaps.
-final class FileActionButton: NSButton {
-  private(set) var contentWidth: CGFloat = 0
-  private var hovering = false { didSet { needsDisplay = true } }
+struct FileShortcut: Equatable, Codable {
+  let key: String
+  private let flags: UInt
+  var modifiers: NSEvent.ModifierFlags { .init(rawValue: flags) }
+  static let mask: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
 
-  init(
-    title: String?, icon: String?, key: String?, help: String, target: AnyObject, action: Selector,
-    enabled: Bool
-  ) {
-    super.init(frame: .zero)
-    isBordered = false
-    setButtonType(.momentaryChange)
-    self.target = target
-    self.action = action
-    toolTip = help
-    setAccessibilityLabel(help)
-    isEnabled = enabled
-    let color: NSColor = action == #selector(App.compare) ? .controlAccentColor : .labelColor
-    func append(_ v: NSView, gap: CGFloat) {
-      if contentWidth > 0 { contentWidth += gap }
-      v.frame.origin = CGPoint(x: contentWidth, y: (32 - v.frame.height) / 2)
-      contentWidth = v.frame.maxX
-      addSubview(v)
-    }
-    if let icon {
-      let symbol = NSImageView()
-      symbol.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
-      symbol.symbolConfiguration = .init(pointSize: 13, weight: .regular)
-      symbol.contentTintColor = title == nil ? .secondaryLabelColor : color
-      symbol.frame.size = CGSize(width: 18, height: 20)
-      append(symbol, gap: 0)
-    }
-    if let title {
-      let caption = label(title, 12, .medium, color)
-      caption.sizeToFit()
-      append(caption, gap: 2)
-    }
-    if let key { append(GestureLabel(key), gap: 5) }
-    if !enabled { alphaValue = 0.46 }
-  }
-  required init?(coder: NSCoder) { fatalError() }
-
-  static func arrange(_ actions: [FileActionButton], in surface: NSView, centerY: CGFloat) {
-    let total = actions.reduce(0) { $0 + $1.contentWidth }
-    let free = surface.bounds.width - total
-    let spaces = CGFloat(actions.count - 1)
-    let inset = spaces == 0 ? free / 2 : max(0, min(24, (free - 9 * spaces) / 2))
-    let gap = spaces == 0 ? 0 : (free - 2 * inset) / spaces
-    let padding = min(9, gap / 2)
-    var x = inset
-    for action in actions {
-      let w = action.contentWidth
-      let origin = (x * 2).rounded() / 2
-      let pad = min(padding, inset).rounded(.down)
-      action.frame = CGRect(x: origin - pad, y: centerY - 16, width: w + 2 * pad, height: 32)
-      for part in action.subviews { part.frame.origin.x += pad }
-      surface.addSubview(action)
-      x += w + gap
-    }
+  init(_ key: String, _ flags: NSEvent.ModifierFlags = []) {
+    self.key = key
+    self.flags = flags.intersection(Self.mask).rawValue
   }
 
-  override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    trackingAreas.forEach(removeTrackingArea)
-    addTrackingArea(
-      NSTrackingArea(
-        rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-        owner: self))
-  }
-  override func mouseEntered(with event: NSEvent) { hovering = true }
-  override func mouseExited(with event: NSEvent) { hovering = false }
-  override func draw(_ dirtyRect: NSRect) {
-    if isEnabled && (hovering || isHighlighted) {
-      NSColor.controlAccentColor.withAlphaComponent(isHighlighted ? 0.15 : 0.075).setFill()
-      NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+  init?(_ event: NSEvent) {
+    let key: String
+    switch event.keyCode {
+    case 49: key = " "
+    case 36, 76: key = "\r"
+    default:
+      guard let character = event.charactersIgnoringModifiers?.lowercased(),
+        character.count == 1, let letter = character.first, letter.isASCII,
+        letter.isLetter || letter.isNumber
+      else { return nil }
+      key = character
     }
+    self.init(key, event.modifierFlags)
+  }
+
+  var isStandardEdit: Bool {
+    modifiers == .command && ["c", "v"].contains(key)
+  }
+
+  var allowed: Bool {
+    if isStandardEdit || (modifiers == .command && ["q", "w", "r", "o", " "].contains(key)) {
+      return false
+    }
+    if modifiers.isEmpty && key.first?.isNumber == true { return false }
+    if modifiers == [.option, .shift] {
+      let global = defaults.integer(forKey: "hot")
+      if HotKey.keys.indices.contains(global),
+        HotKey.keys[global] == (key == " " ? "Space" : key.uppercased())
+      {
+        return false
+      }
+    }
+    return true
+  }
+
+  var display: String {
+    var name = ""
+    if modifiers.contains(.control) { name += "⌃" }
+    if modifiers.contains(.option) { name += "⌥" }
+    if modifiers.contains(.shift) { name += "⇧" }
+    if modifiers.contains(.command) { name += "⌘" }
+    return name + (key == " " ? L("Space") : key == "\r" ? "↩" : key.uppercased())
+  }
+}
+
+struct FileBindings {
+  static let preference = "fileShortcuts"
+  private struct Binding: Codable {
+    var shortcut: FileShortcut
+    var enabled: Bool
+  }
+  private var custom: [String: Binding]
+  init() {
+    custom =
+      (defaults.data(forKey: Self.preference).flatMap {
+        try? JSONDecoder().decode([String: Binding].self, from: $0)
+      }) ?? [:]
+    // Older builds could persist ⌘C / ⌘V, even when toggling a default off.
+    // Retire those bindings without stealing another key the user customized.
+    for (name, binding) in custom where binding.shortcut.isStandardEdit {
+      guard let command = FileCommand(rawValue: name) else { continue }
+      custom[name] = Binding(shortcut: command.standard, enabled: false)
+    }
+  }
+  func shortcut(_ command: FileCommand) -> FileShortcut {
+    custom[command.rawValue]?.shortcut ?? command.standard
+  }
+  func enabled(_ command: FileCommand) -> Bool {
+    custom[command.rawValue]?.enabled ?? command.enabledByDefault
+  }
+  func action(for key: FileShortcut) -> FileCommand? {
+    FileCommand.allCases.first { enabled($0) && shortcut($0) == key }
+  }
+  func action(for event: NSEvent) -> FileCommand? {
+    FileShortcut(event).flatMap { action(for: $0) }
+  }
+
+  mutating func set(_ command: FileCommand, shortcut: FileShortcut, enabled: Bool) -> Bool {
+    if enabled {
+      guard shortcut.allowed else { return false }
+      if let taken = action(for: shortcut), taken != command { return false }
+    }
+    custom[command.rawValue] = Binding(shortcut: shortcut, enabled: enabled)
+    defaults.set(try? JSONEncoder().encode(custom), forKey: Self.preference)
+    return true
+  }
+  mutating func reset() {
+    custom.removeAll()
+    defaults.removeObject(forKey: Self.preference)
+  }
+}
+
+private struct MenuTarget {
+  let session: String
+  let file: File?
+}
+
+extension App {
+  var fileActionHelp: String {
+    let commands: [FileCommand] = [.preview, .finder]
+    return commands.filter { bindings.enabled($0) }.map {
+      bindings.shortcut($0).display + " " + $0.title
+    }.joined(separator: " · ")
+  }
+
+  func performFileCommand(_ command: FileCommand) {
+    switch command {
+    case .preview: peek()
+    case .finder: finder()
+    case .copyPath: copyPath()
+    case .paste: pasteImage()
+    case .compare: compare()
+    }
+  }
+
+  @objc func showActions(_ sender: NSButton) {
+    let menu = fileMenu(for: selectedFile)
+    menu.popUp(
+      positioning: nil, at: NSPoint(x: 0, y: sender.isFlipped ? sender.bounds.height : 0),
+      in: sender)
+  }
+
+  func fileMenu(for file: File?) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    let binding = MenuTarget(session: session, file: file)
+    @discardableResult
+    func add(_ title: String, _ symbol: String, _ action: Selector) -> NSMenuItem {
+      let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+      item.target = self
+      item.representedObject = binding
+      return item
+    }
+    func command(_ action: FileCommand, enabled: Bool = true) {
+      let item = add(action.title, action.symbol, #selector(runFileAction(_:)))
+      item.tag = FileCommand.allCases.firstIndex(of: action)!
+      item.isEnabled = enabled
+      if bindings.enabled(action) {
+        let shortcut = bindings.shortcut(action)
+        item.keyEquivalent = shortcut.key
+        item.keyEquivalentModifierMask = shortcut.modifiers
+      }
+      if action == .paste {
+        item.toolTip = L("Creates a temporary PNG kept for at least 24 hours.")
+      }
+    }
+    if !current.isEmpty {
+      command(.preview, enabled: file != nil)
+      command(.finder, enabled: file != nil)
+      command(.copyPath, enabled: file != nil)
+      if file?.temporary == true {
+        add(L("Save Copy…"), "square.and.arrow.down", #selector(saveMenuCopy(_:)))
+        add(L("Remove from List"), "minus.circle", #selector(removeMenuPaste(_:)))
+      } else if let candidate = current.first(where: { $0.file == file }),
+        candidate.pick.conflictGroup != nil
+      {
+        command(.compare)
+      } else if file == nil && pair != nil {
+        command(.compare)
+      }
+      menu.addItem(.separator())
+    }
+    command(.paste)
+    let folder = add(L("Add Folder…"), "folder.badge.plus", #selector(addFolder))
+    folder.keyEquivalent = "o"
+    folder.keyEquivalentModifierMask = [.command]
+    menu.addItem(.separator())
+    add(L("Keyboard Shortcuts…"), "keyboard", #selector(openShortcuts))
+    return menu
+  }
+
+  // A menu may stay open while the index changes. Never act on the new
+  // occupant of the old row, or on a different version of a pasted image.
+  private func selectMenuFile(_ item: NSMenuItem) -> Bool {
+    guard let binding = item.representedObject as? MenuTarget,
+      session == binding.session, !dragging, panel.attachedSheet == nil
+    else { return false }
+    guard let file = binding.file else { return selectedFile == nil }
+    guard let i = current.firstIndex(where: { $0.file == file }) else { return false }
+    if i != selected { select(i) }
+    return selectedFile == file
+  }
+  @objc private func runFileAction(_ item: NSMenuItem) {
+    guard FileCommand.allCases.indices.contains(item.tag) else { return }
+    let action = FileCommand.allCases[item.tag]
+    guard let binding = item.representedObject as? MenuTarget, binding.session == session,
+      action == .paste || selectMenuFile(item)
+    else { return }
+    performFileCommand(action)
+  }
+  @objc private func saveMenuCopy(_ item: NSMenuItem) {
+    if selectMenuFile(item) { saveCopy() }
+  }
+  @objc private func removeMenuPaste(_ item: NSMenuItem) {
+    if selectMenuFile(item) { removePaste() }
   }
 }

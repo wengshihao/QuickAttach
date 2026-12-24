@@ -40,6 +40,23 @@ struct DirectoryRoute {
     return folders.firstIndex { $0.path == url.path }
   }
 
+  func commonAncestor(of origin: URL) -> Int? {
+    guard Self.local(origin), origin.standardizedFileURL.path == origin.path else { return nil }
+    let components = origin.pathComponents
+    return folders.lastIndex { components.starts(with: $0.pathComponents) }
+  }
+
+  static func restoredSelection(_ item: URL, prior: URL?, origin: URL?, parent: URL) -> Bool {
+    guard local(item), item.path == item.standardizedFileURL.path,
+      item.deletingLastPathComponent().path == parent.path
+    else { return false }
+    if let prior, local(prior), item.path == prior.path { return true }
+    guard item.hasDirectoryPath, let origin, local(origin),
+      origin.path == origin.standardizedFileURL.path
+    else { return false }
+    return origin.pathComponents.starts(with: item.pathComponents)
+  }
+
   /// Only the immediate next directory may receive the system's folder action.
   /// Revalidate this identity immediately before performing the action.
   func directoryKey(_ item: URL, after i: Int) -> String? {

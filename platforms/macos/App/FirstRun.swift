@@ -5,28 +5,26 @@ import Darwin
 /// an empty sources array, a paused folder and an explicit false all count.
 struct FirstRun {
   static let preferenceKeys =
-    ["sources", "hot", "compare", "welcomed"] + PickerHost.allCases.map(\.preference)
+    ["sources", "hot", "compare", "welcomed"] + PickerScope.keys
 
   static func needed(in preferences: UserDefaults) -> Bool {
     !preferenceKeys.contains { preferences.object(forKey: $0) != nil }
   }
 
-  var folders = Set(SourcePreset.allCases)
-  var nested = true
-  var browsers = Set(PickerHost.allCases)
+  var folders: Set<SourcePreset> = [.downloads, .desktop]
+  var nested = Grant.defaultSubfolders
+  var scope = PickerScope.allApps
 
   struct Result {
     var grants = [Grant]()
     var connected = [SourcePreset]()
     var unavailable = [SourcePreset]()
-    var browsers: Set<PickerHost>
+    var scope: PickerScope
 
     func save(in preferences: UserDefaults) throws {
       let sources = try JSONEncoder().encode(grants)
       preferences.set(sources, forKey: "sources")
-      for host in PickerHost.allCases {
-        preferences.set(browsers.contains(host), forKey: host.preference)
-      }
+      scope.save(in: preferences)
     }
   }
 
@@ -34,7 +32,7 @@ struct FirstRun {
   // ask separately for each folder. A bookmark alone doesn't prove that we
   // can list it. Never persist an inaccessible or redirected root.
   func prepare(folder: (SourcePreset) -> URL?) -> Result {
-    var result = Result(browsers: browsers)
+    var result = Result(scope: scope)
     for preset in SourcePreset.allCases where folders.contains(preset) {
       guard let url = folder(preset), let grant = readableGrant(url),
         !result.grants.contains(where: { $0.key == grant.key })
@@ -83,6 +81,10 @@ final class FirstRunPanel: NSObject {
   private(set) var result: FirstRun.Result?
   private var working = false
   private var toggles = [NSButton]()
+  private lazy var scopeMenu = choices.scope.menu(
+    target: self, action: #selector(changed), individualBrowsers: false)
+  private let scopeHint = label("", 12.5, .regular, .secondaryLabelColor)
+  private let privacyHint = label("", 12.5, .regular, .secondaryLabelColor)
   private var primary = NSButton(), secondary = NSButton()
   private let status = label("", 12, .regular, .secondaryLabelColor)
 
@@ -174,19 +176,20 @@ final class FirstRunPanel: NSObject {
 
   private func drawChoices() {
     heading("QuickAttach", "paperclip", 32)
-    line(L("Drag files into chats or pick them beside an upload dialog."), 59)
+    line(L("Pick a file in one click or drag it into a chat."), 59)
     separator(82)
     heading(L("Folders"), "folder", 109)
     for (i, preset) in SourcePreset.allCases.enumerated() {
-      toggle(preset.title, 58 + CGFloat(i) * 119, 141, choices.folders.contains(preset))
+      toggle(preset.title, 58 + CGFloat(i) * 119, 139, choices.folders.contains(preset))
     }
-    toggle(L("Subfolders"), 296, 141, choices.nested)
-    heading(L("Browser suggestions"), "globe", 191)
-    for (i, host) in PickerHost.allCases.enumerated() {
-      toggle(host.label, 58 + CGFloat(i) * 119, 223, choices.browsers.contains(host))
-    }
-    line(L("Accessibility lets QuickAttach read and control other apps."), 258, x: 58)
-    line(L("It selects the file. You confirm the upload."), 278, x: 58)
+    toggle(L("Subfolders"), 58, 167, choices.nested)
+    heading(L("Automatic suggestions"), "rectangle.on.rectangle", 217)
+    body.place(scopeMenu, 260, 203, 162, 28)
+    scopeHint.centerLine(x: 56, y: 249, width: 370)
+    privacyHint.centerLine(x: 56, y: 272, width: 370)
+    body.addSubview(scopeHint)
+    body.addSubview(privacyHint)
+    updateScopeHints()
     separator(301)
     actions(L("Set Up Manually"), #selector(manual), L("Get Started"), #selector(start))
     status.centerLine(x: 24, y: 337, width: 236)
@@ -199,16 +202,25 @@ final class FirstRunPanel: NSObject {
     choices.folders = Set(folders.filter { toggles[$0.rawValue].state == .on })
     choices.nested = toggles[folders.count].state == .on
     toggles[folders.count].isEnabled = !choices.folders.isEmpty
-    choices.browsers = Set(
-      PickerHost.allCases.filter {
-        toggles[folders.count + 1 + $0.rawValue].state == .on
-      })
+    if let scope = PickerScope(selection: scopeMenu) { choices.scope = scope }
+    updateScopeHints()
     primary.isEnabled = !choices.folders.isEmpty
+  }
+
+  private func updateScopeHints() {
+    switch choices.scope {
+    case .allApps: scopeHint.stringValue = L("Show suggestions in Finder and system file dialogs.")
+    case .off: scopeHint.stringValue = L("Use Suggested Files from the menu bar or with a shortcut.")
+    default: scopeHint.stringValue = L("Safari and Chrome file pickers only.")
+    }
+    privacyHint.stringValue = choices.scope == .off ? ""
+      : L("Accessibility lets QuickAttach read and control other apps.")
   }
 
   @objc private func start() {
     guard !working, result == nil, !choices.folders.isEmpty else { return }
     working = true
+    scopeMenu.isEnabled = false
     for b in toggles + [primary] { b.isEnabled = false }
     secondary.isHidden = true
     status.stringValue = L("Checking folder access…")
@@ -223,7 +235,7 @@ final class FirstRunPanel: NSObject {
         owner.applyFirstRun(prepared)
         self.refresh(prepared)
         if !prepared.grants.isEmpty && owner.assistEnabled && !owner.trusted {
-          owner.requestAssist()
+          owner.openAccessSettings()
         }
       }
     }
@@ -235,7 +247,7 @@ final class FirstRunPanel: NSObject {
     body.reset()
     toggles.removeAll()
     let accessible = !result.grants.isEmpty
-    let pending = accessible && !result.browsers.isEmpty && !owner.trusted
+    let pending = accessible && result.scope != .off && !owner.trusted
     heading("QuickAttach", "paperclip", 32)
     line(
       owner.conflict
@@ -255,29 +267,35 @@ final class FirstRunPanel: NSObject {
       line(L("You can add these folders later in Settings."), 141, x: 58)
     }
     if pending {
-      heading(L("Allow browser suggestions"), "globe", 191)
+      heading(L("Allow automatic suggestions"), "rectangle.on.rectangle", 191)
       line(L("In System Settings → Privacy & Security, turn on"), 223, x: 58)
       if #available(macOS 27, *) {
         line(L("QuickAttach in Device Control and Data Access."), 245, x: 58)
       } else {
         line(L("QuickAttach in Accessibility."), 245, x: 58)
       }
-      line(L("You can already drag files into chats."), 276, x: 58)
+      line(L("If it’s missing, drag QuickAttach into the list."), 276, x: 58)
       actions(
-        L("Recent Files"), #selector(files), L("Open System Settings…"), #selector(openPrivacy))
+        L("Suggested Files"), #selector(files), L("Open System Settings…"), #selector(openPrivacy))
     } else {
-      let enabled = accessible && !result.browsers.isEmpty
+      let enabled = accessible && result.scope != .off
       if enabled {
-        heading(L("Browser suggestions are on"), "checkmark.circle.fill", 191, color: .systemGreen)
-        line(L("Pick a suggestion, then confirm in the browser."), 223, x: 58)
+        heading(L("Automatic suggestions are on."), "checkmark.circle.fill", 191, color: .systemGreen)
+        line(L("Pick a suggestion, then confirm in the file picker."), 223, x: 58)
       } else {
-        heading(L("Recent Files"), "paperclip", 191)
+        heading(L("Suggested Files"), "paperclip", 191)
         line(
           accessible
             ? L("Drag a file into a chat or website.") : L("Choose a folder for suggestions."), 223,
           x: 58)
       }
-      actions(L("Settings…"), #selector(settings), L("Recent Files"), #selector(files))
+      if enabled {
+        actions(L("Settings…"), #selector(settings), L("Done"), #selector(close))
+      } else if accessible {
+        actions(L("Settings…"), #selector(settings), L("Suggested Files"), #selector(files))
+      } else {
+        actions(L("Done"), #selector(close), L("Manage Folders…"), #selector(settings))
+      }
     }
     separator(301)
     let close = glyph(L("Close Esc"), "xmark", self, #selector(close))
@@ -290,12 +308,12 @@ final class FirstRunPanel: NSObject {
   @objc private func settings() { owner?.preferences() }
   @objc private func manual() {
     close()
-    owner?.show()
+    owner?.preferences()
   }
   @objc func close() {
     guard !working, let owner else { return }
     if result == nil {
-      owner.applyFirstRun(FirstRun.Result(browsers: []))
+      owner.applyFirstRun(FirstRun.Result(scope: .off))
     }
     window.close()
     owner.firstRun = nil

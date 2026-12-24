@@ -40,6 +40,7 @@ extension App {
       self.comparison = nil
       if self.panel.isVisible && !self.session.isEmpty {
         self.panel.makeKeyAndOrderFront(nil)
+        self.followManual()
         if let f, self.resolve(f), let i = self.current.firstIndex(where: { $0.file == f }) {
           self.select(i)
           if preview { self.peek() }

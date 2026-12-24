@@ -32,6 +32,67 @@ final class FileScrollView: NSScrollView {
     didSet { rangeLabel.isHidden = !canScroll || !showsRange }
   }
   var onScroll: (() -> Void)?
+
+  // A scrolling document doesn't deliver balanced enter/exit events for its
+  // rows. Track one pointer in viewport coordinates, including during inertia.
+  private var pointerArea: NSTrackingArea?
+  private(set) weak var hoveredItem: NSView?
+  #if QA_PREVIEW
+    var testPointer: NSPoint?
+  #endif
+  private var pointer: NSPoint? {
+    #if QA_PREVIEW
+      return testPointer
+    #else
+      guard let window, window.isVisible else { return nil }
+      return convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    #endif
+  }
+
+  private func item(at point: NSPoint?) -> NSView? {
+    guard let point, visibleRect.contains(point) else { return nil }
+    let local = document.convert(point, from: self)
+    guard document.visibleRect.contains(local) else { return nil }
+    let axis = horizontal ? local.x : local.y
+    // rect(_:) rounds each start down to a whole point.
+    let index = Int(ceil((floor(axis) + 1) / step)) - 1
+    guard let row = items[index], row.frame.contains(local) else { return nil }
+    return row
+  }
+
+  private func track(_ point: NSPoint?) {
+    let next = item(at: point)
+    guard hoveredItem !== next else { return }
+    hoveredItem?.needsDisplay = true
+    hoveredItem = next
+    next?.needsDisplay = true
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if pointerArea == nil {
+      let area = NSTrackingArea(
+        rect: .zero, options: [.inVisibleRect, .activeAlways, .mouseEnteredAndExited, .mouseMoved],
+        owner: self)
+      addTrackingArea(area)
+      pointerArea = area
+    }
+    if !arranging { track(pointer) }
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    if event.trackingArea === pointerArea { track(pointer) }
+    else { super.mouseEntered(with: event) }
+  }
+  override func mouseMoved(with event: NSEvent) {
+    track(pointer)
+    super.mouseMoved(with: event)
+  }
+  override func mouseExited(with event: NSEvent) {
+    if event.trackingArea === pointerArea { track(nil) }
+    else { super.mouseExited(with: event) }
+  }
+
   private var extent: CGFloat { horizontal ? contentSize.width : contentSize.height }
   private var length: CGFloat { horizontal ? document.frame.width : document.frame.height }
   private var offset: CGFloat { horizontal ? contentView.bounds.minX : contentView.bounds.minY }
@@ -56,6 +117,36 @@ final class FileScrollView: NSScrollView {
   }
   required init?(coder: NSCoder) { fatalError() }
 
+  // Keep just the target under a resting pointer in place. New files can
+  // still enter the visible list. A pressed row is protected separately.
+  func following(_ latest: [Candidate], from rows: [Candidate]) -> [Candidate] {
+    guard let window, window.isVisible, !rows.isEmpty else { return latest }
+    guard let row = item(at: pointer), let index = items.first(where: { $0.value === row })?.key,
+      rows.indices.contains(index)
+    else { return latest }
+    return Self.keepingTarget(index, in: rows, incoming: latest, anchor: anchor(in: rows))
+  }
+
+  static func keepingTarget(
+    _ index: Int, in rows: [Candidate], incoming: [Candidate],
+    anchor: FileAnchor? = nil
+  ) -> [Candidate] {
+    guard rows.indices.contains(index), !incoming.isEmpty else { return incoming }
+    let file = rows[index].file
+    guard
+      let next = incoming.firstIndex(where: {
+        $0.file.source == file.source && $0.file.url == file.url
+      })
+    else { return incoming }
+    let offset = anchor.map { Int($0.restored(in: incoming)) - Int($0.position) } ?? 0
+    let target = min(incoming.count - 1, max(0, index + offset))
+    guard next != target else { return incoming }
+    var visible = incoming
+    let updated = visible.remove(at: next)
+    visible.insert(updated, at: target)
+    return visible
+  }
+
   func anchor(in rows: [Candidate]) -> FileAnchor? {
     let index = Int(position)
     guard !atStart, rows.indices.contains(index) else { return nil }
@@ -71,7 +162,11 @@ final class FileScrollView: NSScrollView {
     self.gap = gap
     self.frame = frame
     let totalHeight = CGFloat(count) * (rowHeight + gap) - gap
-    hasVerticalScroller = !horizontal && totalHeight > frame.height
+    if !horizontal && totalHeight > frame.height {
+      FileScroller.install(in: self)
+    } else {
+      hasVerticalScroller = false
+    }
     // Horizontal paging controls share the header, keeping the cards full-height
     // even when the system is configured to always show scroll bars.
     let visible = CGFloat(max(1, min(count, Placement.visibleCount)))
@@ -91,6 +186,7 @@ final class FileScrollView: NSScrollView {
   func bind(position: CGFloat, build: @escaping (Int, CGFloat) -> NSView) {
     arranging = true
     self.build = build
+    track(nil)
     document.reset()
     items = [:]
     arranging = false
@@ -127,6 +223,7 @@ final class FileScrollView: NSScrollView {
       items[i] = item
       document.addSubview(item)
     }
+    track(pointer)
   }
 
   func move(to position: CGFloat) {

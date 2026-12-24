@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import Security
 
 func requireFailure(_ work: () throws -> Void) {
   do {
@@ -38,6 +39,15 @@ func requireFailure(_ work: () throws -> Void) {
     }
     try run(
       "/usr/bin/codesign", ["--force", "-s", "-", "--options", "runtime", "new/QuickAttach.app"])
+    var adHoc: SecStaticCode?
+    precondition(
+      SecStaticCodeCreateWithPath(
+        base.appendingPathComponent("new/QuickAttach.app") as CFURL, [], &adHoc)
+        == errSecSuccess)
+    requireFailure {
+      try UpdateInstaller.validateSigner(adHoc!, pin: String(repeating: "0", count: 64))
+    }
+    print("PASS ad hoc signature rejected by the app certificate check")
     try run("/usr/bin/ditto", ["-c", "-k", "--keepParent", "new/QuickAttach.app", "fixture.zip"])
     let bytes = try Data(contentsOf: zip)
     let release = UpdateRelease(

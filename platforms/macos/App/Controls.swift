@@ -152,7 +152,9 @@ final class Row: NSView, NSDraggingSource {
   let selected: Bool
   var choose: (() -> Void)?, authorize: (() -> Bool)?, finish: ((NSDragOperation) -> Void)?,
     preview: (() -> Void)?
-  var hover = false, down: NSEvent?
+  var actions: (() -> NSMenu?)?
+  var released: (() -> Void)?
+  var down: NSEvent?
   init(_ item: Candidate, _ selected: Bool, _ source: String, _ width: CGFloat) {
     face = FileFace(item, folder: source)
     self.item = item
@@ -167,7 +169,7 @@ final class Row: NSView, NSDraggingSource {
     setAccessibilityRole(.button)
     setAccessibilityLabel(L("%@, %@, %@", f.name, face.detail, face.size))
     setAccessibilitySelected(selected)
-    setAccessibilityHelp(L("Press Space to preview or Return to show in Finder."))
+    setAccessibilityHelp(L("Click to select, drag to copy, double-click to preview"))
   }
   required init?(coder: NSCoder) { fatalError() }
   override func accessibilityPerformPress() -> Bool {
@@ -179,30 +181,23 @@ final class Row: NSView, NSDraggingSource {
     addCursorRect(visibleRect, cursor: .openHand)
   }
   override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    trackingAreas.forEach { removeTrackingArea($0) }
-    addTrackingArea(
-      NSTrackingArea(
-        rect: bounds, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self)
-    )
-  }
-  override func mouseEntered(with event: NSEvent) {
-    hover = true
-    needsDisplay = true
-  }
-  override func mouseExited(with event: NSEvent) {
-    hover = false
-    needsDisplay = true
-  }
+  var isHovered: Bool { (enclosingScrollView as? FileScrollView)?.hoveredItem === self }
   override func draw(_ dirtyRect: NSRect) {
-    face.draw(in: bounds, state: selected ? .selected : .idle, hover: hover)
+    face.draw(in: bounds, state: selected ? .selected : .idle, hover: isHovered)
   }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  override func mouseDown(with event: NSEvent) { down = event }
+  override func menu(for event: NSEvent) -> NSMenu? { actions?() }
+  override func rightMouseDown(with event: NSEvent) {
+    guard let menu = menu(for: event) else { return }
+    NSMenu.popUpContextMenu(menu, with: event, for: self)
+  }
+  override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control) { rightMouseDown(with: event) } else { down = event }
+  }
   override func mouseUp(with event: NSEvent) {
     guard down != nil else { return }
     down = nil
+    defer { released?() }
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     choose?()
     if event.clickCount == 2 { preview?() }
@@ -213,7 +208,10 @@ final class Row: NSView, NSDraggingSource {
     guard hypot(event.locationInWindow.x - d.x, event.locationInWindow.y - d.y) > 4
     else { return }
     down = nil
-    guard authorize?() == true else { return }
+    guard authorize?() == true else {
+      released?()
+      return
+    }
     let drag = NSDraggingItem(pasteboardWriter: item.file.url as NSURL)
     let point = convert(start.locationInWindow, from: nil)
     drag.setDraggingFrame(

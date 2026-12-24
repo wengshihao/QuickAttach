@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Darwin
 import Security
 
@@ -30,7 +31,25 @@ final class UpdateInstaller {
     return try identity(app)
   }
 
-  private static func validateBundle(_ url: URL, release: UpdateRelease, key: Data) throws {
+  // A valid code signature alone also accepts ad hoc signatures. Pin the leaf
+  // to the installed app's value, never a value supplied by the download.
+  static let pinKey = "QACodeSigningCertificateSHA256"
+
+  static func validateSigner(_ code: SecStaticCode, pin: String) throws {
+    var signing: CFDictionary?
+    guard SecCodeCopySigningInformation(
+      code, SecCSFlags(rawValue: kSecCSSigningInformation), &signing) == errSecSuccess,
+      let chain = (signing as? [String: Any])?[kSecCodeInfoCertificates as String]
+        as? [SecCertificate],
+      let leaf = chain.first,
+      SHA256.hash(data: SecCertificateCopyData(leaf) as Data)
+        .map({ String(format: "%02x", $0) }).joined() == pin
+    else { throw UpdateFailure.unverified }
+  }
+
+  static func validateBundle(
+    _ url: URL, release: UpdateRelease, key: Data, pin: String?
+  ) throws {
     let plist = url.appendingPathComponent("Contents/Info.plist")
     var code: SecStaticCode?
     guard let info = NSDictionary(contentsOf: plist),
@@ -46,6 +65,12 @@ final class UpdateInstaller {
         SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures), nil)
         == errSecSuccess
     else { throw UpdateFailure.unverified }
+    #if QA_UPDATE_CHECK
+      // The standalone offline fixture uses an unrelated, ad hoc test agent.
+      if release.bundle == "app.quickattach.updatecheck", pin == nil { return }
+    #endif
+    guard let pin, info[pinKey] as? String == pin else { throw UpdateFailure.unverified }
+    try validateSigner(code, pin: pin)
   }
 
   init(app: URL, original: UInt64, release: UpdateRelease, key: Data, archive: URL) throws {
@@ -74,7 +99,9 @@ final class UpdateInstaller {
       extract.waitUntilExit()
       guard extract.terminationStatus == 0 else { throw UpdateFailure.installation }
       incoming = try Self.identity(candidate)
-      try Self.validateBundle(candidate, release: release, key: key)
+      try Self.validateBundle(
+        candidate, release: release, key: key,
+        pin: Bundle.main.object(forInfoDictionaryKey: Self.pinKey) as? String)
       try fm.removeItem(at: zip)
     } catch {
       try? fm.removeItem(at: stage)

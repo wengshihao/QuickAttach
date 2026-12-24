@@ -2,7 +2,7 @@
   <img src="docs/icon.png" width="88" alt="">
 </p>
 <h1 align="center">QuickAttach</h1>
-<p align="center"><strong>Pick attachments from different folders without leaving your app.</strong></p>
+<p align="center"><strong>Pick files from different folders without leaving your app.</strong></p>
 <p align="center">
   <a href="https://github.com/wengshihao/QuickAttach/releases/latest"><img src="https://img.shields.io/github/v/release/wengshihao/QuickAttach?label=release&amp;logo=github&amp;logoColor=white&amp;color=087F75" alt="Latest release"></a>
   <a href="platforms/macos/App/main.swift"><img src="https://img.shields.io/badge/Swift-F05138?logo=swift&amp;logoColor=white" alt="Swift interface"></a>
@@ -13,9 +13,9 @@
   <a href="#get-started"><strong>Download</strong></a> · <a href="docs/guide.md">User guide</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-**Stay in the chat.** One shortcut brings up recent files from the folders you choose. Drag a file straight into the conversation.
+**File picker opened the wrong folder again?** When you open, import, or upload a file, QuickAttach shows suggestions from across your folders alongside the picker. Click once to jump to a file and select it. It works in Finder, too.
 
-**Skip the folder hunt.** Click **Upload** on a website and suggestions appear beside the file picker. One click switches folders and selects the file. You confirm the upload.
+**Stay in the chat.** Press <kbd>⌥⇧A</kbd> and drag a file straight into the conversation.
 
 <!-- DEMO_VIDEO_START -->
 <p align="center">
@@ -30,16 +30,16 @@
 
 ## One list across folders
 
-Scroll through up to 100 recent files from Downloads, Desktop, and your project folders. The originals stay where you saved them.
+Scroll through up to 100 suggested files from Downloads, Desktop, and your project folders. The originals stay where you saved them.
 
 - **Find the file you just edited.** Save a spreadsheet several folders deep and the list refreshes automatically. A PDF you downloaded today can surface even if it was edited last year.
-- **Keep your preferred view.** In Safari and Chrome, suggestions move with the file picker, switching sides or fitting into a horizontal strip. Icons, List, and Columns all work.
-- **Check before you send.** Right-click a suggestion to preview it or show it in Finder. In Recent Files, press Space to preview or Return to reveal the file.
-- **Drag a screenshot straight into chat.** Paste an image into QuickAttach with <kbd>⌘V</kbd> and drag it out as a PNG attachment.
+- **Keep your preferred view.** Suggestions move with the window, switching sides or fitting into a horizontal strip. Icons, List, and Columns all work.
+- **Check before you send.** Right-click a suggestion to preview it or show it in Finder. In Suggested Files, press Space to preview or Return to reveal the file.
+- **Drag a screenshot straight into chat.** Choose **Create PNG from Clipboard** in the **…** menu, then drag the file into the conversation.
 
 ## Two files named Proposal.pdf. Which one do you send?
 
-Press <kbd>⌘D</kbd> in Recent Files to compare the PDFs side by side. QuickAttach jumps to the page with the biggest visual change. Here, the trip went from three days to five on page 3.
+Press <kbd>⌘D</kbd> in Suggested Files to compare the PDFs side by side. QuickAttach jumps to the page with the biggest visual change. Here, the trip went from three days to five on page 3.
 
 <p align="center">
   <img src="docs/images/compare-en.png" width="680" alt="QuickAttach compares two copies of Proposal.pdf on page 3. The export shows five days and the download shows three.">
@@ -47,16 +47,20 @@ Press <kbd>⌘D</kbd> in Recent Files to compare the PDFs side by side. QuickAtt
 
 ## Get started
 
-[**Download for macOS**](https://github.com/wengshihao/QuickAttach/releases/download/v0.10.0/QuickAttach-0.10.0-arm64.dmg) · Apple silicon · macOS 14+ · [Installation guide](docs/guide.md#setup)
+[**Download for macOS**](https://github.com/wengshihao/QuickAttach/releases/download/v0.11.0/QuickAttach-0.11.0-arm64.dmg) · Apple silicon · macOS 14+ · [Installation guide](docs/guide.md#setup)
 
 > [!IMPORTANT]
 > **Apple can’t verify QuickAttach on first launch?** Click **Done**, then go to **System Settings → Privacy & Security → Security**. Find QuickAttach and click **Open Anyway**. Some versions show **Open** first.
 
 1. Drag QuickAttach to Applications and open it. Downloads, Desktop, and subfolders are preselected. Click **Get Started** and follow the prompts.
 2. Press <kbd>⌥⇧A</kbd> in any app and drag a file into a chat or website.
-3. Safari and Chrome are preselected. [Allow browser suggestions](docs/guide.md#turn-on-browser-suggestions), then click **Upload** to see your files beside the picker.
+3. [Allow automatic suggestions](docs/guide.md#automatic-suggestions). New installations show suggestions in Finder and system file dialogs across apps by default.
 
-**Upgrading from v0.9.0?** Quit QuickAttach and install this release manually once. Future releases offer **Update & Restart** inside the app. Existing folders keep their original scope. To include nested files, check **Subfolders** in Settings.
+### Upgrading to v0.11.0
+
+On v0.10.0, choose **Update & Restart**. QuickAttach keeps your previous scope. To include Finder and other apps, choose **Settings → General → Automatic suggestions → All Apps**.
+
+**macOS may ask for permission once more on this upgrade.** QuickAttach now uses a stable signing identity. If suggestions stay paused even with the switch on, [remove the old entry and add the updated app](docs/guide.md#restoring-access-after-an-update).
 
 Windows support is planned.
 

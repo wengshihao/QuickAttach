@@ -1,12 +1,15 @@
 #!/bin/bash
-# Free, local packaging. Never overwrite the app currently holding the user's
-# Accessibility grant. Only the app is signed, using the identity set at build.
+# Package only the pinned application. Leave the running copy untouched.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p dist .local
 sign_update=0
-if [[ ${1:-} == --signed-update ]]; then sign_update=1; shift; fi
-if (( $# > 1 )); then echo "usage: scripts/package [--signed-update] [path/to/QuickAttach.app]" >&2; exit 2; fi
+rehearse=0
+case "${1:-}" in
+  --signed-update) sign_update=1; shift ;;
+  --rehearse) sign_update=1; rehearse=1; shift ;;
+esac
+if (( $# > 1 )); then echo "usage: scripts/package [--signed-update|--rehearse] [path/to/QuickAttach.app]" >&2; exit 2; fi
 work=$(mktemp -d "$PWD/.local/pack.XXXXXXXX")
 mounted=0
 cleanup() {
@@ -22,8 +25,12 @@ if (( $# == 0 )); then
 else
   app=$1
 fi
-scripts/release-check "$app"
+scripts/release-check --official "$app"
 version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+if (( sign_update && !rehearse )) && [[ -e "dist/v$version" ]]; then
+  echo "dist/v$version already exists. Bump the version or use --rehearse." >&2
+  exit 1
+fi
 arch=$(lipo -archs "$app/Contents/MacOS/QuickAttach")
 [[ "$arch" == "arm64" ]] || { echo "This installer currently targets Apple silicon." >&2; exit 2; }
 base="QuickAttach-$version-$arch"
@@ -42,7 +49,7 @@ mounted=1
 [[ $(readlink "$work/mount/Applications") == "/Applications" ]]
 [[ -s "$work/mount/.DS_Store" && -s "$work/mount/.background.tiff" ]]
 verify_copy() {
-  scripts/release-check "$1"
+  scripts/release-check --official "$1"
   diff -qr "$app/Contents" "$1/Contents"
 }
 verify_copy "$work/mount/QuickAttach.app"
@@ -55,10 +62,18 @@ if (( sign_update )); then
   # Only sign the byte-for-byte checked ZIP. Keep each release's feed
   # with its artifacts, away from unsigned builds and previous releases.
   scripts/update-sign "$work/$base.zip" "$work/QuickAttach-update.json"
-  out="dist/v$version"
-  mkdir -p "$out"
+  swiftc platforms/macos/App/{UpdateRelease,UpdateInstaller}.swift scripts/VerifyUpdate.swift \
+    -o "$work/verify-update"
+  "$work/verify-update" "$work"
   sums="QuickAttach-$version-SHA256SUMS.txt"
   (cd "$work" && shasum -a 256 "$base.dmg" "$base.zip" QuickAttach-update.json > "$sums")
+  if (( rehearse )); then
+    (cd "$work" && shasum -a 256 -c "$sums")
+    echo "Rehearsal passed. No release assets retained."
+    exit 0
+  fi
+  out="dist/v$version"
+  mkdir "$out"
   mv "$work/$base.dmg" "$work/$base.zip" "$work/QuickAttach-update.json" "$work/$sums" "$out/"
   (cd "$out" && shasum -a 256 -c "$sums")
   echo "Release assets: $out"

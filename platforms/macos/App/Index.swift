@@ -7,13 +7,15 @@ struct Grant: Codable {
   var enabled = true
   var data: Data
   var key: String
-  // v0.9.0 explicitly promised a single level. Missing keys keep that scope.
+  // A missing key predates the checkbox. Only an explicit opt-out means
+  // top-level files only. Paused and removed sources stay out of the index.
+  static let defaultSubfolders = true
   private var subfolders: Bool?
   var includesSubfolders: Bool {
-    get { subfolders ?? false }
+    get { subfolders ?? Self.defaultSubfolders }
     set { subfolders = newValue }
   }
-  init?(_ url: URL, includesSubfolders: Bool = true) {
+  init?(_ url: URL, includesSubfolders: Bool = Grant.defaultSubfolders) {
     guard
       let data = try? url.bookmarkData(
         options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil),
@@ -38,7 +40,7 @@ struct Grant: Codable {
 /// FSEvents is advisory. A sweep after a gap cannot confer observed recency.
 final class Watch {
   var stream: FSEventStreamRef?
-  enum Scope { case folder, subtree }
+  enum Scope { case item, subtree }
   struct Hint {
     var gap = false
     var changes = [String: Scope]()
@@ -75,7 +77,7 @@ final class Watch {
         let context = Unmanaged<Context>.fromOpaque(info).takeUnretainedValue()
         var hint = Hint()
         hint.gap = (0..<count).contains { flags[$0] & gap != 0 }
-        if context.recursive && !hint.gap {
+        if !hint.gap {
           let array = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue()
           if let names = array as? [String], names.count == count {
             let structural = UInt32(
@@ -83,10 +85,11 @@ final class Watch {
                 | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed)
             for i in 0..<count {
               if flags[i] & UInt32(kFSEventStreamEventFlagItemIsDir) != 0 {
-                if flags[i] & structural != 0 { hint.changes[names[i]] = .subtree }
+                if context.recursive && flags[i] & structural != 0 {
+                  hint.changes[names[i]] = .subtree
+                }
               } else {
-                let path = (names[i] as NSString).deletingLastPathComponent
-                if hint.changes[path] == nil { hint.changes[path] = .folder }
+                if hint.changes[names[i]] == nil { hint.changes[names[i]] = .item }
               }
             }
           } else {
@@ -119,19 +122,36 @@ final class Index {
   let queue = DispatchQueue(
     label: "app.quickattach.files", qos: .userInitiated, autoreleaseFrequency: .workItem)
   private var sources = [Source](), watch = [Watch](), catalog = Catalog()
-  private var live = Set<String>(), missing = Set<String>(), pool = [File]()
+  private var missing = Set<String>(), pool = [File]()
   private var ticket = 0, epoch = 0, session = UUID().uuidString
   private var prior = [String: Stamp]()
   private var observed = [String: Int64]()
-  private var sweeping = false
+  private var priming = false
+  private var activeGrants = [Grant]()
+  private var audit: DispatchWorkItem?
+  private var visible = false
+  private var lastAudit = 0.0, started = 0.0, scanCost = 0.0
+  private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+  private var auditInterval: TimeInterval {
+    // FSEvents drives normal saves. Reconcile silent gaps even when the
+    // panel stays open. Back off for expensive trees and when hidden.
+    let active = visible || !missing.isEmpty || watch.contains { $0.stream == nil }
+    return max(active ? 3 : 180, scanCost * (active ? 20 : 100))
+  }
   private var scanPending = false
   private var recursive = Set<String>(), rootKeys = Set<String>()
   private var changes = [String: [String: Watch.Scope]]()
   private var truncated = Set<String>()
   private var fullScan = false
+  private var fullScanPending = false
+  private var settling = [Sample]()
   private var lastFullCount = 0
   private var scanLease = Progress(totalUnitCount: 1)
   private var currentLease = Progress(totalUnitCount: 1)
+  #if QA_PREVIEW
+    // Test a missed filesystem notification without stopping the stream.
+    var skipEventsForTest = false  // index queue only
+  #endif
   private var pastePending = false
   var update: (([Candidate], Set<String>, Int, String, Bool) -> Void)?
   func configure(_ grants: [Grant], epoch: Int, clear: Bool = false) {
@@ -148,6 +168,8 @@ final class Index {
       self.changes = [:]
       self.truncated = []
       self.fullScan = false
+      self.fullScanPending = false
+      self.settling = []
       self.lastFullCount = 0
       self.epoch = epoch
       self.watch = []
@@ -155,62 +177,122 @@ final class Index {
       self.pool = []
       self.prior = [:]
       self.observed = [:]
-      self.live = []
+      self.audit?.cancel()
+      self.audit = nil
+      self.activeGrants = clear ? [] : grants.filter(\.enabled)
+      self.lastAudit = 0
+      self.scanCost = 0
       self.missing = []
-      self.sweeping = false
+      self.priming = false
       self.scanPending = false
       self.catalog = Catalog()
       self.pastePending = false
       if clear { return }
-      for g in grants where g.enabled {
-        guard let s = g.resolve() else {
-          self.missing.insert(g.id)
-          continue
+      self.connect()
+      self.schedule(snapshot: true, prime: !self.recursive.isEmpty)
+    }
+  }
+
+  // Install the streams before enumerating. Retry missing volumes and
+  // failed streams without changing a grant, following a moved root or
+  // prompting for more access.
+  private func connect() {
+    for g in activeGrants {
+      let existing = sources.firstIndex { $0.id == g.id }
+      if let existing, sources[existing].valid, watch[existing].stream != nil { continue }
+      guard let s = g.resolve() else {
+        missing.insert(g.id)
+        continue
+      }
+      let epoch = self.epoch
+      // FSEvents may report /private/var for a grant spelled /var. Map
+      // only this verified root's prefix, never resolve an event's children.
+      let prefix = s.url.path + "/"
+      let physicalPrefix =
+        realpath(s.url.path, nil).map { pointer in
+          defer { free(pointer) }
+          return String(cString: pointer) + "/"
+        } ?? prefix
+      let w = Watch(s.url, queue, recursive: g.includesSubfolders) { [weak self] hint in
+        guard let self, self.epoch == epoch else { return }
+        #if QA_PREVIEW
+          if self.skipEventsForTest { return }
+        #endif
+        if hint.gap {
+          self.schedule(snapshot: true)
+          return
         }
-        self.sources.append(s)
-        let w = Watch(s.url, self.queue, recursive: g.includesSubfolders) { [weak self] hint in
-          guard let self, self.epoch == epoch else { return }
-          if hint.gap {
+        for (raw, scope) in hint.changes {
+          let path =
+            raw.hasPrefix(physicalPrefix) ? prefix + raw.dropFirst(physicalPrefix.count) : raw
+          guard path.hasPrefix(prefix), (self.changes[g.id]?.count ?? 0) < 512 else {
             self.schedule(snapshot: true)
             return
           }
-          if !self.sweeping { self.live.insert(g.id) }
-          if g.includesSubfolders && !self.fullScan {
-            for (path, scope) in hint.changes {
-              if path == s.url.path && scope == .folder { continue }
-              // Large bursts or another spelling of the same volume need
-              // reconciliation from the grant, never an unverified path.
-              guard path.hasPrefix(s.url.path + "/"), (self.changes[g.id]?.count ?? 0) < 512 else {
-                self.fullScan = true
-                break
-              }
-              if self.changes[g.id]?[path] != .subtree {
-                self.changes[g.id, default: [:]][path] = scope
-              }
-            }
+          if !g.includesSubfolders && (path as NSString).deletingLastPathComponent != s.url.path {
+            continue
           }
-          self.schedule()
+          if self.changes[g.id]?[path] != .subtree {
+            self.changes[g.id, default: [:]][path] = scope
+          }
         }
-        self.watch.append(w)
+        if self.changes[g.id] != nil { self.schedule() }
       }
+      if let existing {
+        sources[existing] = s
+        watch[existing] = w
+      } else {
+        sources.append(s)
+        watch.append(w)
+      }
+    }
+  }
+
+  private func planAudit() {
+    audit?.cancel()
+    guard !activeGrants.isEmpty, !currentLease.isCancelled, !fullScan else { return }
+    let job = DispatchWorkItem { [weak self] in self?.requestScan(full: true) }
+    audit = job
+    queue.asyncAfter(deadline: .now() + max(0, lastAudit + auditInterval - uptime), execute: job)
+  }
+
+  func setVisible(_ value: Bool) {
+    queue.async {
+      guard self.visible != value else { return }
+      self.visible = value
+      self.planAudit()
+    }
+  }
+
+  func wake() {
+    queue.async {
+      guard !self.activeGrants.isEmpty else { return }
       self.schedule(snapshot: true)
     }
   }
-  func wake() { queue.async { self.schedule(snapshot: true) } }
-  // An explicit open can recover a missed event. Unlike waking from sleep,
-  // it must not clear evidence from a save that is still settling.
-  func reconcile(full: Bool = false) {
-    queue.async {
-      guard !self.sources.isEmpty else { return }
-      if full { self.fullScan = true }
-      self.schedule()
+
+  private func requestScan(full: Bool) {
+    guard !activeGrants.isEmpty else { return }
+    if full {
+      // Keep both stability samples at the same scope.
+      if scanPending {
+        if !fullScan { fullScanPending = true }
+        return
+      }
+      fullScan = true
     }
+    schedule()
   }
+
+  func reconcile(full: Bool = false) {
+    queue.async { self.requestScan(full: full) }
+  }
+
   func open(_ session: String) {
     queue.async {
       self.session = session
-      self.publish()
-      if !self.sources.isEmpty { self.schedule() }
+      if !self.pool.isEmpty || !self.scanPending { self.publish() }
+      self.requestScan(full: false)
     }
   }
   func add(_ f: File, session: String, epoch: Int) {
@@ -237,7 +319,7 @@ final class Index {
   }
   private typealias Samples = [String: Sample]
 
-  private func schedule(snapshot: Bool = false) {
+  private func schedule(snapshot: Bool = false, prime: Bool = false) {
     // Additional events join the current sample instead of pushing its
     // deadline out. Changes during verification get another stability check.
     guard snapshot || !scanPending else { return }
@@ -246,11 +328,18 @@ final class Index {
     let token = ticket
     if snapshot {
       fullScan = true
-      live = []
-      sweeping = true
+      fullScanPending = false
+      settling = []
+      priming = prime
+      changes = [:]
     }
     queue.async { [self] in
       guard ticket == token, !currentLease.isCancelled else { return }
+      if fullScan {
+        audit?.cancel()
+        started = uptime
+        if !priming { connect() }
+      }
       verify(autoreleasepool { read() }, token: token)
     }
   }
@@ -264,9 +353,23 @@ final class Index {
       let now = millis()
       observed = observed.filter { stable[$0.key] != nil }
       for (id, entry) in stable where prior[id] != entry.stamp {
-        observed[id] = live.contains(entry.source.id) ? now : nil
+        // A chmod, Finder tag or other ctime-only change must not promote
+        // an old document to the top of the list.
+        if let old = prior[id], old.sameContentStamp(as: entry.stamp) { continue }
+        let hints = changes[entry.source.id]
+        guard let hints else {
+          observed[id] = nil
+          continue
+        }
+        let path = entry.source.url.path + "/" + entry.url.lastPathComponent
+        let event =
+          hints[path] != nil
+          || hints.contains(where: {
+            $0.value == .subtree && path.hasPrefix($0.key + "/")
+          })
+        observed[id] = event ? now : nil
       }
-      if (fullScan || recursive.isEmpty) && after.count == stable.count {
+      if fullScan {
         prior = stable.mapValues { $0.stamp }
         lastFullCount = prior.count
       } else {
@@ -276,26 +379,37 @@ final class Index {
       }
       if fullScan { truncated.removeAll() }
       pool = autoreleasepool { candidates(stable, now: now) }
-      publish()
-      if after.count != stable.count {
-        // Reuse this sample. A burst of writes shouldn't require starting
-        // two more directory scans from scratch after each change.
+      // Don't flash a false empty state between the shallow and deep passes.
+      if !priming || !pool.isEmpty { publish() }
+      if priming {
+        // An ongoing top-level download must not starve discovery below it.
+        priming = false
+        scanPending = false
+        schedule()
+        return
+      }
+      if fullScan {
+        lastAudit = uptime
+        scanCost = max(0, lastAudit - started - 0.11)
+        fullScan = false
+      }
+      settling = after.compactMap { stable[$0.key] == nil ? $0.value : nil }
+      if !settling.isEmpty {
+        // Retry just the unstable paths, even if they were found during
+        // a full scan. Never walk the whole tree in a loop during a save.
         verify(after, token: token)
       } else {
-        live = []
-        sweeping = false
         scanPending = false
         changes = [:]
         // If a batch deletion exhausted a capped source, refill from its
         // older branches without requiring a second filesystem event.
-        let refill =
-          !fullScan
-          && truncated.contains { id in
-            pool.lazy.filter { $0.source.id == id }.prefix(Catalog.recentLimit).count
-              < Catalog.recentLimit
-          }
-        fullScan = refill || prior.count > lastFullCount + 1024
-        if refill { schedule() }
+        let refill = truncated.contains { id in
+          pool.lazy.filter { $0.source.id == id }.prefix(Catalog.recentLimit).count
+            < Catalog.recentLimit
+        }
+        fullScan = refill || fullScanPending || prior.count > lastFullCount + 1024
+        fullScanPending = false
+        if fullScan { schedule() } else { planAudit() }
       }
     }
   }
@@ -322,7 +436,7 @@ final class Index {
         result.append(file)
         remaining -= 1
         if remaining == 0 {
-          if recursive.contains(item.source.id) { truncated.insert(item.source.id) }
+          truncated.insert(item.source.id)
           break
         }
       }
@@ -332,44 +446,62 @@ final class Index {
 
   private func read() -> Samples {
     var all = Samples()
-    var visited = Set<String>()
     let lease = currentLease
     func record(_ folder: Source, _ url: URL, _ stamp: Stamp) {
       if all[stamp.key] == nil {
         all[stamp.key] = Sample(source: folder, url: url, stamp: stamp)
       }
     }
-    for (i, source) in sources.enumerated() {
+    let cancelled = { lease.isCancelled }
+    for source in sources {
+      guard !cancelled() else { break }
       let tree = FolderTree(root: source, otherRoots: rootKeys)
-      let nested = recursive.contains(source.id)
-      let cancelled = { lease.isCancelled }
-      let rescan = fullScan || watch[i].stream == nil
-      guard tree.visit(source, recursive: rescan && nested, cancelled: cancelled, file: record)
-      else {
-        missing.insert(source.id)
-        live.remove(source.id)
+      if fullScan {
+        if tree.visit(
+          source, recursive: !priming && recursive.contains(source.id),
+          cancelled: cancelled, file: record)
+        {
+          missing.remove(source.id)
+        } else {
+          missing.insert(source.id)
+        }
         continue
       }
-      if watch[i].stream != nil { missing.remove(source.id) } else { missing.insert(source.id) }
-      guard nested && !rescan, let hints = changes[source.id] else { continue }
+
+      // A save in one deep folder must not enumerate every file in the
+      // Downloads root twice. Resolve only reported items via verified parents.
+      guard let hints = changes[source.id], source.valid else { continue }
       var covered = [String]()
+      var parents = [source.url.path: source]
       for path in hints.keys.sorted() {
-        guard !cancelled(), !covered.contains(where: { path.hasPrefix($0) }),
-          let folder = tree.directory(at: path), visited.insert(folder.key).inserted
-        else {
+        guard !cancelled(), !covered.contains(where: { path.hasPrefix($0) }) else { continue }
+        if hints[path] == .subtree {
+          guard recursive.contains(source.id), let folder = tree.directory(at: path) else {
+            continue
+          }
+          covered.append(path + "/")
+          _ = tree.visit(folder, recursive: true, cancelled: cancelled, file: record)
           continue
         }
-        let subtree = hints[path] == .subtree
-        if subtree { covered.append(path + "/") }
-        _ = tree.visit(folder, recursive: subtree, cancelled: cancelled, file: record)
+        let directory = (path as NSString).deletingLastPathComponent
+        guard directory == source.url.path || recursive.contains(source.id),
+          let parent = parents[directory] ?? tree.directory(at: directory)
+        else { continue }
+        parents[directory] = parent
+        let url = parent.url.appendingPathComponent(
+          (path as NSString).lastPathComponent, isDirectory: false)
+        guard url.path == path, File.acceptsName(url), let stamp = Stamp.read(url) else { continue }
+        record(parent, url, stamp)
       }
     }
-    // Recheck the hot set, without walking unrelated branches on every save.
-    if !fullScan && !recursive.isEmpty {
-      let groups = Dictionary(grouping: pool.filter { $0.source.isNested }, by: { $0.source.key })
-      for (key, files) in groups where !visited.contains(key) {
-        guard let parent = files.first?.source, parent.valid else { continue }
-        for file in files {
+    if !fullScan {
+      for item in settling where !cancelled() && item.source.valid {
+        if let stamp = Stamp.read(item.url) { record(item.source, item.url, stamp) }
+      }
+      let groups = Dictionary(grouping: pool, by: { $0.source.key })
+      for files in groups.values {
+        guard !cancelled(), let parent = files.first?.source, parent.valid else { continue }
+        for file in files where all[file.id] == nil {
           if let stamp = Stamp.read(file.url) { record(parent, file.url, stamp) }
         }
       }

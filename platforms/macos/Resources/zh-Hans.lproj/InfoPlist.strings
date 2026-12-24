@@ -1,2 +1,3 @@
-"NSDownloadsFolderUsageDescription" = "在 QuickAttach 中显示「下载」里的最近文件，方便拖放或选择。";
-"NSDesktopFolderUsageDescription" = "在 QuickAttach 中显示桌面上的最近文件，方便拖放或选择。";
+"NSDownloadsFolderUsageDescription" = "推荐「下载」里的文件，方便选择或拖放。";
+"NSDesktopFolderUsageDescription" = "推荐桌面上的文件，方便选择或拖放。";
+"NSDocumentsFolderUsageDescription" = "推荐「文稿」里的文件，方便选择或拖放。";

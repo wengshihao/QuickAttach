@@ -48,26 +48,33 @@ private final class FolderButton: NSButton {
 
 extension App {
   func emptyState() {
+    if preparingFiles {
+      let status = label(L("Finding files…"), 14, .medium, .secondaryLabelColor)
+      status.alignment = .center
+      glass.place(status, 20, 92, 370, 24)
+      return
+    }
     let first = grants.isEmpty
     let paused = !first && grants.allSatisfy { !$0.enabled }
     let shallow = errors.isEmpty && grants.contains { $0.enabled && !$0.includesSubfolders }
     let heading =
       first
       ? L("Choose your folders")
-      : paused ? L("All folders are paused") : L("No recent files yet")
+      : paused ? L("All folders are paused") : L("No suggestions yet")
     let detail =
       first
-      ? L("Then drag recent files into chats or websites.")
+      ? L("Then drag files into chats or websites.")
       : paused
         ? L("Resume a folder in Settings to see its files.")
         : shallow
           ? L("Check Subfolders in Settings to include nested files.")
-          : L("Check folder access or press ⌘R to refresh.")
+          : errors.isEmpty
+            ? L("New files will appear here automatically.") : L("Check folder access")
     glass.place(label(heading, 19, .semibold), 20, 59, 370, 28)
     glass.place(label(detail, 13, .regular, .secondaryLabelColor), 20, 90, 370, 22)
     if first {
       for i in 0...2 {
-        let preset = SourcePreset(rawValue: i)
+        let preset = i == 2 ? nil : SourcePreset(rawValue: i)
         let name = preset?.title ?? L("Other Folder")
         let b = FolderButton(
           title: name, target: self,
@@ -84,7 +91,7 @@ extension App {
         b.toolTip = L("Choose a folder in the system dialog")
         glass.place(b, 18 + CGFloat(i) * 126, 123, 121, 82)
       }
-      let setup = button(L("Set up browser suggestions…"), self, #selector(preferences), "globe")
+      let setup = button(L("Set up automatic suggestions…"), self, #selector(preferences), "rectangle.on.rectangle")
       setup.imageHugsTitle = true
       glass.place(setup, 16, 214, 378, 30)
     } else {

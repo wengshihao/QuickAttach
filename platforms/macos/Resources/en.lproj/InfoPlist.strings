@@ -1,2 +1,3 @@
-"NSDownloadsFolderUsageDescription" = "Show recent files from Downloads in QuickAttach so you can drag or select them.";
-"NSDesktopFolderUsageDescription" = "Show recent files from Desktop in QuickAttach so you can drag or select them.";
+"NSDownloadsFolderUsageDescription" = "Suggest files from Downloads in QuickAttach so you can drag or select them.";
+"NSDesktopFolderUsageDescription" = "Suggest files from Desktop in QuickAttach so you can drag or select them.";
+"NSDocumentsFolderUsageDescription" = "Suggest files from Documents when you choose this folder in QuickAttach.";

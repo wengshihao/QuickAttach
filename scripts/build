@@ -8,6 +8,14 @@ case "${1:-}" in
   ""|--debug) ;;
   *) echo "usage: scripts/build [--release|--debug|--tools|--candidate]" >&2; exit 2 ;;
 esac
+if [[ ${1:-} == --release || ${1:-} == --candidate ]]; then
+  # codesign selects identities by SHA-1. Verify the actual leaf with SHA-256 below.
+  identity=4EE475FB677E2F02F4EA5235DAAC629663C83D60
+  if ! security find-identity -p codesigning | grep -F " $identity " >/dev/null; then
+    echo "QuickAttach signing identity missing. Restore the original identity or use scripts/build --debug." >&2
+    exit 1
+  fi
+fi
 # Avoid embedding the builder's home and checkout paths in Rust diagnostics.
 if [[ "$cfg" == release ]]; then
   flags="${CARGO_ENCODED_RUSTFLAGS:-}"
@@ -29,15 +37,16 @@ if [[ ! -e "$icon" || scripts/Icon.swift -nt "$icon" ]]; then
   iconutil -c icns .build/QuickAttach.iconset -o "$icon"
 fi
 if [[ ${1:-} == --tools ]]; then exit 0; fi
-app=dist/QuickAttach.app
-if [[ ${1:-} == --candidate ]]; then
-  mkdir -p .local
-  app="$(mktemp -d .local/candidate.XXXXXXXX)/QuickAttach.app"
-fi
-if [[ "$cfg" == debug ]]; then app='dist/QuickAttach Debug.app'; fi
-if pgrep -f "^$PWD/$app/Contents/MacOS/QuickAttach( |$)" >/dev/null; then
+app='dist/QuickAttach Debug.app'
+if [[ "$cfg" == release ]]; then app=dist/QuickAttach.app; fi
+if [[ ${1:-} != --candidate ]] && pgrep -f "^$PWD/$app/Contents/MacOS/QuickAttach( |$)" >/dev/null; then
   echo "Quit $app before replacing it. Use --tools to build without packaging." >&2
   exit 1
+fi
+if [[ "$cfg" == release ]]; then
+  # A failed or cancelled Keychain request must never damage the installed copy.
+  mkdir -p .local
+  app="$(mktemp -d .local/candidate.XXXXXXXX)/QuickAttach.app"
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$icon" LICENSE THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
@@ -52,10 +61,28 @@ fi
 if [[ "$cfg" == release ]]; then
   # Discard the linker's local debug map before the final signature.
   strip -S -x "$app/Contents/MacOS/QuickAttach"
-  codesign --force --options runtime --sign "${QA_SIGN_ID:--}" "$app"
+  codesign --force --options runtime --timestamp=none --sign "$identity" "$app"
+  scripts/release-check --official "$app"
+  if [[ $1 == --release ]]; then
+    mkdir -p dist
+    python3 - "$app" <<'PY'
+import ctypes, os, sys
+src, dest = os.fsencode(sys.argv[1]), b"dist/QuickAttach.app"
+if os.path.lexists(dest):
+    if os.path.islink(dest) or not os.path.isdir(dest):
+        sys.exit("Unexpected destination. Daily app unchanged.")
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renamex_np(src, dest, 2):  # RENAME_SWAP
+        sys.exit(os.strerror(ctypes.get_errno()))
+    print("Previous app:", sys.argv[1])
+else:
+    os.rename(src, dest)
+PY
+    app=dist/QuickAttach.app
+  fi
 else
   codesign --force --sign "${QA_SIGN_ID:--}" "$app"
+  codesign --verify --strict "$app"
 fi
-codesign --verify --strict "$app"
 du -sh "$app"
 if [[ ${1:-} == --candidate ]]; then printf '%s\n' "$app"; fi

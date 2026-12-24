@@ -1,9 +1,27 @@
 import Foundation
 import Shared
 
-/// The system picker is a separate process. Only an absolute, local, exact
-/// directory is allowed in Go To Folder. Never substitute the target file.
+/// Use only the exact local directory and file identity verified for this click.
 enum PickerRules {
+  // Picker worker only. A save can land between rendering and mouse-up.
+  // Wait for two matching samples of the very same file before starting
+  // navigation. Never transfer a click to a path replacement or a link.
+  static func stableVersion(of file: File, valid: () -> Bool) -> File? {
+    guard valid() else { return nil }
+    if file.valid() { return file }
+    guard !file.temporary else { return nil }
+    var previous: File?
+    for attempt in 0..<5 {
+      if attempt > 0 { Thread.sleep(forTimeInterval: 0.11) }
+      guard valid(), file.source.valid, let current = File(source: file.source, url: file.url),
+        current.id == file.id, current.url == file.url
+      else { return nil }
+      if previous == current { return current }
+      previous = current
+    }
+    return nil
+  }
+
   static func directory(_ file: File) -> String? {
     let folder = file.source.url.standardizedFileURL
     guard folder.isFileURL, folder.path != "/", file.valid(),
@@ -14,32 +32,8 @@ enum PickerRules {
     return folder.path + "/"
   }
 
-  static func exactDirectory(_ path: String?, _ folder: String) -> Bool {
-    guard let path, folder.hasPrefix("/"), folder.hasSuffix("/"), folder.count > 1 else {
-      return false
-    }
-    return path == folder || path == String(folder.dropLast())
-  }
-
-  // Retarget-only menu items can be title-only. A unique name may move the
-  // picker, but only matches() can authorize a selection after that move.
-  static func destination(_ folder: URL, options: [(String, URL?)]) -> Int? {
-    let exact = options.indices.filter { i in
-      guard let url = options[i].1, url.isFileURL, [nil, "", "localhost"].contains(url.host) else {
-        return false
-      }
-      return url.standardizedFileURL.path == folder.standardizedFileURL.path
-    }
-    if let index = exact.first { return index }
-    var labels = FolderRoute.forDirectory(folder).names
-    labels.insert(folder.lastPathComponent)
-    let byName = options.indices.filter { labels.contains(options[$0].0) }
-    guard byName.count == 1, let index = byName.first, options[index].1 == nil else { return nil }
-    return index
-  }
-
   static func matches(_ row: URL, file: File) -> Bool {
-    guard row.isFileURL, [nil, "", "localhost"].contains(row.host), !row.hasDirectoryPath,
+    guard DirectoryRoute.local(row), !row.hasDirectoryPath,
       row.standardizedFileURL.path == file.url.standardizedFileURL.path,
       row.deletingLastPathComponent().standardizedFileURL.path == file.source.url.path
     else { return false }
@@ -60,13 +54,29 @@ enum PickerRules {
 }
 
 enum SourcePreset: Int, CaseIterable {
-  case downloads, desktop
-  var title: String { self == .downloads ? L("Downloads") : L("Desktop") }
-  var symbol: String { self == .downloads ? "arrow.down.circle" : "menubar.dock.rectangle" }
+  case downloads, desktop, documents
+  var title: String {
+    switch self {
+    case .downloads: return L("Downloads")
+    case .desktop: return L("Desktop")
+    case .documents: return L("Documents")
+    }
+  }
+  var symbol: String {
+    switch self {
+    case .downloads: return "arrow.down.circle"
+    case .desktop: return "menubar.dock.rectangle"
+    case .documents: return "doc.text"
+    }
+  }
   var folder: URL? {
-    FileManager.default.urls(
-      for: self == .downloads ? .downloadsDirectory : .desktopDirectory, in: .userDomainMask
-    ).first
+    let directory: FileManager.SearchPathDirectory
+    switch self {
+    case .downloads: directory = .downloadsDirectory
+    case .desktop: directory = .desktopDirectory
+    case .documents: directory = .documentDirectory
+    }
+    return FileManager.default.urls(for: directory, in: .userDomainMask).first
   }
 }
 

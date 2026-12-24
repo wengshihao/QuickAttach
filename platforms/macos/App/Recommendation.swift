@@ -7,8 +7,8 @@ final class SelectButton: NSButton, NSMenuDelegate {
   enum Inspection { case preview, reveal }
   var inspect: ((SelectButton, Inspection) -> Void)?
   private(set) var trackingMenu = false
+  private(set) var trackingPress = false
   private var face: FileFace?
-  private var hovering = false
   var feedback = FileFace.State.idle {
     didSet {
       guard oldValue != feedback else { return }
@@ -18,23 +18,7 @@ final class SelectButton: NSButton, NSMenuDelegate {
   }
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    trackingAreas.forEach(removeTrackingArea)
-    addTrackingArea(
-      NSTrackingArea(
-        rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
-        owner: self))
-  }
-  override func mouseEntered(with event: NSEvent) {
-    hovering = true
-    needsDisplay = true
-  }
-  override func mouseExited(with event: NSEvent) {
-    hovering = false
-    needsDisplay = true
-  }
-
+  var isHovered: Bool { (enclosingScrollView as? FileScrollView)?.hoveredItem === self }
   override func rightMouseDown(with event: NSEvent) {
     guard let menu = menu(for: event) else { return }
     NSMenu.popUpContextMenu(menu, with: event, for: self)
@@ -43,6 +27,8 @@ final class SelectButton: NSButton, NSMenuDelegate {
     if event.modifierFlags.contains(.control) {
       rightMouseDown(with: event)
     } else {
+      trackingPress = true
+      defer { trackingPress = false }
       super.mouseDown(with: event)
     }
   }
@@ -90,7 +76,7 @@ final class SelectButton: NSButton, NSMenuDelegate {
 
   override func draw(_ dirtyRect: NSRect) {
     face?.draw(
-      in: bounds, state: feedback, hover: isEnabled && (hovering || trackingMenu),
+      in: bounds, state: feedback, hover: isEnabled && (isHovered || trackingMenu),
       pressed: isHighlighted)
   }
 }

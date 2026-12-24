@@ -39,6 +39,8 @@ func runBench(_ app: App) {
   var step = 0
   var pinned = [File]()
   var finishedBurst = false
+  var manualChoice: File?
+  var coldRows = [Candidate]()
   let start = ProcessInfo.processInfo.systemUptime
   var savedAt = start
   app.index.update = { rows, errors, epoch, session, explicit in
@@ -51,8 +53,15 @@ func runBench(_ app: App) {
     guard rows.count >= 5, let first = rows.first else { return }
     switch step {
     case 0:
+      if rows.count == 5 && extra > 0 {
+        precondition(rows.allSatisfy { !$0.file.source.isNested })
+        print(
+          "Top-level files ready: \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
+        return
+      }
       print("Initial index: \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
       step = 1
+      coldRows = rows
       pinned = rows.map(\.file)
       precondition(!pinned.contains { $0.name == book.lastPathComponent })
       try! Data([0]).write(to: nested.appendingPathComponent("~$" + book.lastPathComponent))
@@ -60,7 +69,6 @@ func runBench(_ app: App) {
       savedAt = ProcessInfo.processInfo.systemUptime
       // Open before the two stable snapshots finish.
       app.attachment.showFixture(on: NSScreen.screens[0], host: .chrome)
-      app.index.reconcile()
     case 1, 2, 3, 4:
       guard first.file.name == book.lastPathComponent, first.file != pinned.first else { return }
       if step == 3 && !finishedBurst {
@@ -84,6 +92,9 @@ func runBench(_ app: App) {
       let label = ["", "save + open", "in-place", "burst", "busy folder"][step]
       print("\(label): index=\(delta) ms, offscreen=\(rendered) ms")
       if step == 1 {
+        let hovering = FileScrollView.keepingTarget(0, in: coldRows, incoming: rows)
+        precondition(hovering[0].file == coldRows[0].file && hovering[1].file == first.file)
+        precondition(Set(hovering.map { $0.file.id }) == Set(rows.map { $0.file.id }))
         step = 2
         pinned = displayed
         let handle = try! FileHandle(forWritingTo: book)
@@ -92,6 +103,8 @@ func runBench(_ app: App) {
         savedAt = ProcessInfo.processInfo.systemUptime
       } else if step == 2 {
         precondition(pinned[0].id == first.file.id && !pinned[0].valid())
+        precondition(PickerRules.stableVersion(of: pinned[0], valid: { true }) == first.file)
+        precondition(PickerRules.stableVersion(of: first.file, valid: { false }) == nil)
         pinned = displayed
         step = 3
         for i in 0...3 {
@@ -102,6 +115,7 @@ func runBench(_ app: App) {
           }
         }
       } else if step == 3 {
+        precondition(PickerRules.stableVersion(of: pinned[0], valid: { true }) == nil)
         pinned = displayed
         step = 4
         for i in 1...5 {
@@ -114,10 +128,12 @@ func runBench(_ app: App) {
       } else {
         step = 5
         app.attachment.hide()
-        // Moving away must release a pending update even without another
-        // filesystem event. The manual window is invisible and never activated.
+        // A previous click and a resting pointer must not stop updates.
+        // The manual window is invisible and never activated.
         app.session = "manual-test"
         app.refresh(followChanges: true)
+        app.select(2)
+        manualChoice = app.selectedFile
         pinned = app.current.map(\.file)
         app.panel.alphaValue = 0
         app.panel.ignoresMouseEvents = true
@@ -129,10 +145,21 @@ func runBench(_ app: App) {
       guard first.file.name == book.lastPathComponent, first.file != pinned.first,
         session == app.session
       else { return }
-      precondition(app.current.map(\.file) == pinned && app.dirty)
-      app.panel.setFrameOrigin(NSPoint(x: NSEvent.mouseLocation.x + 80, y: 0))
-      app.glass.onPointerExit?()
-      precondition(app.current.map(\.file) == rows.map(\.file) && !app.dirty)
+      precondition(app.current.first?.file == first.file && !app.dirty)
+      precondition(app.selectedFile == manualChoice && app.message.isEmpty)
+      // A held press may never be retargeted. Release it outside the row
+      // and check that the queue catches up even without another update.
+      let row = app.recentScroll!.items[2] as! Row
+      row.down = NSEvent.mouseEvent(
+        with: .leftMouseDown, location: .zero, modifierFlags: [],
+        timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+      app.latest = [rows[3]] + rows.prefix(3) + rows.dropFirst(4)
+      app.followManual()
+      precondition(app.dirty && app.current[2].file == manualChoice)
+      row.down = nil
+      app.followManual()
+      precondition(!app.dirty && app.selectedFile == manualChoice && app.selected == 3)
+      app.latest = rows
       app.panel.orderOut(nil)
       print("PASS: five-level workbook, exact route, excluded lock file, hover and refresh")
       step = 6
@@ -145,7 +172,7 @@ func runBench(_ app: App) {
       app.grants[0].includesSubfolders = true
       app.configure()
     case 7:
-      precondition(first.file.url.path == book.path)
+      guard first.file.url.path == book.path else { return }
       step = 8
       // Moving a pre-existing tree may only report the outer directory,
       // with no individual file events for the old workbook inside.
@@ -174,6 +201,28 @@ func runBench(_ app: App) {
       precondition(!pinned[0].valid() && !rows.contains { $0.file.id == pinned[0].id })
       print("PASS: scope toggle, moved subtree in/out, old mtime, distinct same-name workbooks")
       step = 10
+      // A newly created nested file has no entry in either the hot set or
+      // the root directory. Drop its event while the picker stays open.
+      // No open, reload, mouse movement or manual reconcile follows.
+      app.attachment.showFixture(on: NSScreen.screens[0], host: .chrome)
+      app.index.queue.sync { app.index.skipEventsForTest = true }
+      let missing = nested.appendingPathComponent("Missed.xlsx")
+      try! workbook(2).write(to: missing, options: .atomic)
+    case 10:
+      guard rows.contains(where: { $0.file.name == "Missed.xlsx" }) else { return }
+      precondition(first.file.name == "Missed.xlsx" && first.file.valid())
+      precondition(app.attachment.recheckFixture(interacting: false).first == first.file)
+      print("PASS: open panel recovered a missed nested save with no user input")
+      step = 11
+      pinned = [first.file]
+      app.index.queue.sync { app.index.skipEventsForTest = false }
+      try! fm.removeItem(at: first.file.url)
+    case 11:
+      guard !rows.contains(where: { $0.file.id == pinned[0].id }) else { return }
+      precondition(!pinned[0].valid() && first.file.url.path == book.path)
+      precondition(!app.attachment.recheckFixture(interacting: false).contains(pinned[0]))
+      print("PASS: deleted workbook removed without a manual refresh")
+      step = 12
       app.quit()
     default: break
     }
