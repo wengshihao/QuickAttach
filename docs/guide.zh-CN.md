@@ -4,7 +4,34 @@
 
 ## 安装
 
-打开 DMG，将 QuickAttach 拖入「应用程序」并启动。当前 macOS 版本未经 Apple 公证。若系统拦截，请先[核对 SHA-256 校验值](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-SHA256SUMS.txt)，再参阅 [Apple 指南](https://support.apple.com/zh-cn/102445)。
+打开 DMG，将 QuickAttach 拖入「应用程序」，再从「应用程序」里双击打开。
+
+### 首次打开
+
+**看到「未打开“QuickAttach”」，提示 Apple 无法验证它是否包含恶意软件？** 先点「完成」。v0.9.0 未经 Apple 公证，macOS 可能会拦截首次启动。
+
+1. 确认安装包来自 [QuickAttach 发布页](https://github.com/wengshihao/QuickAttach/releases/tag/v0.9.0)，并核对下方的 SHA-256。仅在信任来源且校验值一致时继续。
+2. 打开苹果菜单 →「系统设置」→「隐私与安全」（部分版本称「隐私与安全性」），向下滚动到「安全性」。
+3. 找到 **QuickAttach** 的拦截提示，点「仍要打开」。如果先看到「打开」，点它后再选「仍要打开」。按系统提示验证身份并确认打开。
+
+<details>
+<summary>如何核对安装包的 SHA-256？</summary>
+
+如果 DMG 保存在「下载」文件夹，在「终端」运行
+
+```sh
+shasum -a 256 ~/Downloads/QuickAttach-0.9.0-arm64.dmg
+```
+
+将输出的整串数字和字母与[校验文件](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-SHA256SUMS.txt)中同名 DMG 的值逐位比对。校验只能确认文件与发布版本一致。
+
+</details>
+
+**没有「仍要打开」？** 这个入口通常在尝试启动后保留约一小时。请从「应用程序」再打开一次 QuickAttach，点「完成」后回到「隐私与安全」查看。
+
+**如果提示应用已损坏、会损害电脑或检测到恶意软件，请停止安装。** 这些警告不适用上述步骤。参阅 [Apple 安全说明](https://support.apple.com/zh-cn/102445)和[首次打开指引](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)。
+
+### 添加文件夹
 
 点菜单栏的回形针，添加「下载」、桌面或导出目录。QuickAttach 只查看文件夹的第一层。如果文件在「项目 → 客户 → 导出」，请直接添加「导出」。
 

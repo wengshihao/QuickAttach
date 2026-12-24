@@ -48,6 +48,9 @@
 
 [**下载 macOS 版**](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-arm64.dmg) · Apple 芯片 · macOS 14 及以上 · [安装指南](docs/guide.zh-CN.md#安装)
 
+> [!IMPORTANT]
+> **首次打开时提示「Apple 无法验证 QuickAttach」？** 先点「完成」。仅在信任来源并[核对安装包](docs/guide.zh-CN.md#首次打开)后，前往「系统设置 → 隐私与安全 → 安全性」，找到 QuickAttach，点「仍要打开」。部分系统需先点「打开」。
+
 1. 打开 QuickAttach，点菜单栏的回形针，选好文件夹。
 2. 在任意应用里按 <kbd>⌥⇧A</kbd> 呼出「最近文件」，把文件拖进支持拖放的窗口。
 3. 需要网页推荐时，右击回形针，在「设置」里启用 Safari 或 Chrome。

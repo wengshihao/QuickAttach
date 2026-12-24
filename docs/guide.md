@@ -4,7 +4,34 @@
 
 ## Setup
 
-Open the DMG, drag QuickAttach to Applications, and launch it. This macOS build hasn’t been notarized by Apple. If macOS blocks it, [check the SHA-256 digest](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-SHA256SUMS.txt) and read [Apple’s guide](https://support.apple.com/en-us/102445).
+Open the DMG, drag QuickAttach to Applications, then double-click it in Applications.
+
+### First launch
+
+**If macOS says Apple can’t verify whether QuickAttach contains malware, click Done.** Apple hasn’t notarized v0.9.0, so macOS may block the first launch.
+
+1. Check that the installer came from the [QuickAttach release page](https://github.com/wengshihao/QuickAttach/releases/tag/v0.9.0) and verify its SHA-256 checksum below. Continue only if you trust the source and the checksum matches.
+2. Open the Apple menu → **System Settings → Privacy & Security**. Scroll down to **Security**.
+3. Find the message about **QuickAttach** and click **Open Anyway**. If you see **Open** first, click it, then choose **Open Anyway**. Authenticate and confirm when prompted.
+
+<details>
+<summary>How do I check the SHA-256 checksum?</summary>
+
+If the DMG is in Downloads, run this in Terminal.
+
+```sh
+shasum -a 256 ~/Downloads/QuickAttach-0.9.0-arm64.dmg
+```
+
+Compare the entire hash with the entry for the same DMG in the [checksum file](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-SHA256SUMS.txt). A match only confirms that the file matches the published build.
+
+</details>
+
+**No Open Anyway button?** It’s usually available for about an hour after a launch attempt. Try opening QuickAttach from Applications again, click **Done**, then return to **Privacy & Security**.
+
+**Stop if macOS says the app is damaged, will harm your computer, or contains malware.** These instructions don’t apply to those warnings. See [Apple’s safety guidance](https://support.apple.com/en-us/102445) and [first-launch instructions](https://support.apple.com/guide/mac-help/mh40616/mac).
+
+### Choose your folders
 
 Click the menu bar paper clip to add Downloads, Desktop, or a folder you export to. QuickAttach looks one level deep. If you export to `Projects/Client/Exports`, add `Exports` itself.
 
