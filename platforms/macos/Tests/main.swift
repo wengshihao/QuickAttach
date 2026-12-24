@@ -69,6 +69,79 @@ func filesAndIdentity() throws {
     try expect(scan(s) == nil)
   }
 }
+func batchDiscovery() throws {
+  try sandbox { folder in
+    let fm = FileManager.default
+    let parent = try require(Source(id: "scope", url: folder))
+    let names = ["预算 2026.xlsx", "100% #?报告.pdf", "a:b", "no-extension", "a.💡", "café.png"]
+    let ignored = ["~$预算.xlsx", ".hidden", "a.CRDOWNLOAD", "b.part", "c.tmp", "i.icloud"]
+    for name in names + ignored {
+      try Data([1, 3, 5]).write(to: folder.appendingPathComponent(name))
+    }
+    let original = folder.appendingPathComponent(names[0])
+    try fm.createSymbolicLink(
+      at: folder.appendingPathComponent("link"), withDestinationURL: original)
+    try fm.createDirectory(
+      at: folder.appendingPathComponent("Child"), withIntermediateDirectories: false)
+    let entries = try require(DirectoryEntry.list(parent, cancelled: { false }))
+    try expect(Set(entries.filter { $0.stamp != nil }.map(\.name)) == Set(names))
+    try expect(entries.filter { $0.stamp == nil }.map(\.name) == ["Child"])
+    for entry in entries where entry.stamp != nil {
+      try expect(Stamp.read(folder.appendingPathComponent(entry.name)) == entry.stamp)
+    }
+    try expect(DirectoryEntry.list(parent, cancelled: { true }) == nil)
+    var pass = Source.ValidationPass()
+    let childURL = folder.appendingPathComponent("Child", isDirectory: true)
+    let child = try require(parent.child(childURL))
+    try expect(pass.accepts(parent) && pass.accepts(child))
+    try fm.moveItem(at: folder, to: folder.appendingPathExtension("old"))
+    defer { try? fm.removeItem(at: folder.appendingPathExtension("old")) }
+    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+    try fm.createDirectory(at: childURL, withIntermediateDirectories: false)
+    var nextPass = Source.ValidationPass()
+    let replacement = try require(Source(id: "scope", url: folder))
+    try expect(nextPass.accepts(replacement) && !nextPass.accepts(child))
+    try expect(DirectoryEntry.list(parent, cancelled: { false }) == nil)
+  }
+}
+
+func liveEdits() throws {
+  try sandbox { folder in
+    let parent = try require(Source(id: "sample", url: folder))
+    func create(_ name: String) throws -> File {
+      let url = folder.appendingPathComponent(name)
+      try Data([1]).write(to: url)
+      return try require(File(source: parent, url: url))
+    }
+    let a = try create("文档.pdf")
+    let b = try create("文档 (2).pdf")
+    let c = try create("Budget.xlsx")
+    let d = try create("Export.xlsx")
+    let live = Catalog()
+    let t = millis() + 1000
+    let initial = try live.replace([a, b, c], observed: [c.id: t], session: "s", now: t)
+    try expect(
+      initial.first?.file == c && initial.filter { $0.pick.conflictGroup != nil }.count == 2)
+    let group = try require(initial.first(where: { $0.file == a })?.pick.conflictGroup)
+    let updated = try live.replace([a, d, c], observed: [d.id: t + 1], session: "s", now: t + 1)
+    try expect(
+      updated.map(\.file) == [d, c, a] && updated.allSatisfy { $0.pick.conflictGroup == nil })
+    let duplicate = try live.replace([a, a, c], session: "s", now: t + 2)
+    try expect(duplicate.map(\.file) == [c, a])
+    let reordered = try live.replace([c, b, a], session: "s", now: t + 3)
+    try expect(reordered.first?.pick.revision == 1 && reordered.last?.pick.conflictGroup == group)
+    try expect(try live.replace([c, b, a], session: "s", now: t - 1).isEmpty)
+    let renamed = folder.appendingPathComponent("Renamed.xlsx")
+    try FileManager.default.moveItem(at: c.url, to: renamed)
+    let moved = try require(File(source: parent, url: renamed))
+    let result = try live.replace([moved, a], session: "s", now: t + 4)
+    try expect(result.first?.file.name == "Renamed.xlsx" && result.first?.pick.recentAt == t)
+    try expect(try live.replace([], session: "s", now: t + 5).isEmpty)
+    try expect(
+      try live.replace([moved], session: "s", now: t + 6).first?.pick.reasons == ["modified"])
+  }
+}
+
 func snapshotsAndObservations() throws {
   let a = try require(Source(id: "d", url: root.appendingPathComponent("Downloads")))
   let b = try require(Source(id: "e", url: root.appendingPathComponent("Exports")))
@@ -141,6 +214,7 @@ func pdf() throws {
 
 for (name, run) in [
   ("A10 replay", sharedReplay), ("A02 identity", filesAndIdentity),
+  ("Batch discovery", batchDiscovery), ("Incremental ranking", liveEdits),
   ("A03 snapshots", snapshotsAndObservations), ("A05 images", pngLimitsAndExpiry),
   ("v0.4 PDF", pdf),
 ] {

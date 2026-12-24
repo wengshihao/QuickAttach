@@ -1,4 +1,5 @@
 import AppKit
+import Bridge
 import Shared
 
 private func subfolderChecks(_ base: URL) throws {
@@ -69,6 +70,57 @@ private func subfolderChecks(_ base: URL) throws {
 }
 
 // Exercise identity and routing against real files without reading the user's sources.
+// Exercise the Swift/C/Rust boundary with an in-memory dialog. A mismatch
+// in any enum, callback or flag must fail before a host action is attempted.
+private func workflowChecks() {
+  let picker = qa_picker_create()!
+  defer { qa_picker_destroy(picker) }
+  func step(_ event: Int, verified: Bool = false) -> QAPickerReply {
+    var e = QAPickerEvent()
+    e.event = UInt8(event)
+    e.now = 1
+    e.observed = 1
+    e.on_screen = 1
+    e.verified = verified ? 1 : 0
+    return qa_picker_step(picker, e)
+  }
+  precondition(Int(step(QA_POLL).action) == QA_PROBE)
+  let visible = step(QA_TARGET)
+  precondition(Int(visible.action) == QA_PRESENT && visible.visible == 1 && visible.reconcile == 1)
+  let click = step(QA_CHOOSE)
+  precondition(click.revision != visible.revision && Int(click.action) == QA_START)
+  precondition(Int(step(QA_POLL).action) == QA_IGNORE)
+  precondition(Int(step(QA_FINISH, verified: true).action) == QA_REPORT)
+  precondition(step(QA_HIDE).detach == 1)
+  final class Script {
+    var steps: [(Int, Int)]
+    init(_ steps: [(Int, Int)]) { self.steps = steps }
+  }
+  func check(_ host: Int, _ expected: Int, _ ops: [(Int, Int)]) {
+    let script = Script(ops)
+    let result = qa_choose(Int32(host), 0, Unmanaged.passUnretained(script).toOpaque(), {
+      context, op, _, flag in
+      let script = Unmanaged<Script>.fromOpaque(context!).takeUnretainedValue()
+      let (action, answer) = script.steps.removeFirst()
+      precondition(action == Int(op))
+      if action == QA_REVALIDATE || action == QA_READBACK { precondition(flag == 1) }
+      return Int32(answer)
+    }, { 1 })
+    precondition(script.steps.isEmpty && Int(result) == expected)
+  }
+  check(QA_BROWSER, QA_VERIFIED, [
+    (QA_READY, QA_AVAILABLE), (QA_DIRECT, QA_ELSEWHERE), (QA_NAVIGATE, QA_CONFIRMED),
+    (QA_SEARCH, QA_FOUND), (QA_REVALIDATE, QA_AVAILABLE), (QA_SELECT, QA_SELECTED),
+    (QA_READBACK, QA_VISIBLE),
+  ])
+  check(QA_OPEN, QA_UNSUPPORTED, [(QA_READY, QA_MULTIPLE)])
+  check(QA_SAVE, QA_NAVIGATED, [
+    (QA_EXPAND, QA_PENDING), (QA_READY, QA_AVAILABLE), (QA_NAVIGATE, QA_CONFIRMED),
+    (QA_CONFIRM_FOLDER, QA_CONFIRMED),
+  ])
+  check(QA_FINDER, QA_UNSUPPORTED, [])
+}
+
 private func pickerChecks(_ root: URL) throws {
   let fm = FileManager.default
   let base = root.resolvingSymlinksInPath()
@@ -302,6 +354,8 @@ func runSmoke(_ app: App) {
   try! subfolderChecks(folder)
   pass(
     "Scope migration, paused subtree, hidden folders, packages, link loops and replaced ancestor")
+  workflowChecks()
+  pass("Rust picker lifecycle, cross-directory readback and folder-only Save through the native bridge")
   try! pickerChecks(folder)
   pass(
     "Safari / Chrome gates, directory picker rejection, deep routes, duplicate anchors, links and packages"

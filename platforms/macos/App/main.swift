@@ -115,8 +115,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var canFollowFinder: Bool {
     canShowSuggestions && !panel.isVisible && !cleared
   }
+  #if QA_PREVIEW
+    var pressedMouseButtonsForTest: Int?
+  #endif
   private var manualRowPressed: Bool {
-    NSEvent.pressedMouseButtons & 1 != 0
+    #if QA_PREVIEW
+      let buttons = pressedMouseButtonsForTest ?? NSEvent.pressedMouseButtons
+    #else
+      let buttons = NSEvent.pressedMouseButtons
+    #endif
+    return buttons & 1 != 0
       && recentScroll?.items.values.contains { ($0 as? Row)?.down != nil } == true
   }
   func yieldToFileDialog() {
@@ -640,9 +648,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
           x: listInset, y: y, width: width - 2 * listInset, height: CGFloat(shown) * 64 - 4),
         count: current.count, horizontal: false, rowHeight: 60, gap: 4)
       let keyHelp = fileActionHelp
+      let labels = FolderLabels(current)
       scroll.bind(position: position) { [weak self, current, selected] i, rowWidth in
         let c = current[i]
-        let row = Row(c, selected == i, pathLabel(c.file, among: current), rowWidth)
+        let row = Row(c, selected == i, labels[c.file], rowWidth)
         if !keyHelp.isEmpty {
           row.toolTip = (row.toolTip ?? "") + "\n" + keyHelp
           row.setAccessibilityHelp(keyHelp)

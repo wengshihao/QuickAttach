@@ -57,9 +57,9 @@ final class SelectButton: NSButton, NSMenuDelegate {
   @objc private func previewFile() { inspect?(self, .preview) }
   @objc private func revealFile() { inspect?(self, .reveal) }
 
-  func configure(_ row: Candidate, among rows: [Candidate]) {
+  func configure(_ row: Candidate, folder: String) {
     let file = row.file
-    let content = FileFace(row, folder: pathLabel(file, among: rows))
+    let content = FileFace(row, folder: folder)
     face = content
     isBordered = false
     setButtonType(.momentaryChange)

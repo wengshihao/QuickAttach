@@ -13,7 +13,7 @@ let package = Package(
   targets: [
     .systemLibrary(name: "Bridge", path: mac + "Bridge"),
     .target(name: "Shared", dependencies: ["Bridge"], path: mac + "Shared", linkerSettings: native),
-    .executableTarget(name: "QuickAttach", dependencies: ["Shared"], path: mac + "App"),
+    .executableTarget(name: "QuickAttach", dependencies: ["Shared", "Bridge"], path: mac + "App"),
     .executableTarget(name: "FixtureHost", path: "fixtures/host-macos"),
     .executableTarget(name: "Observer", path: mac + "Observer"),
     .executableTarget(name: "Lab", dependencies: ["Shared"], path: mac + "Lab"),

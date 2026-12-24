@@ -1,3 +1,8 @@
+#[cfg(any(target_os = "macos", test))]
+mod darwin;
+mod library;
+mod picker;
+mod portable;
 use quick_core::Engine;
 use std::ffi::{c_char, CStr, CString};
 

@@ -1,90 +1,43 @@
+import Bridge
 import CoreGraphics
 
-/// All rectangles passed in from Accessibility use a top-left origin on the
-/// primary display. The returned panel is in AppKit's global coordinates.
+extension QARect {
+  fileprivate init(_ r: CGRect) {
+    self.init(x: r.minX, y: r.minY, width: r.width, height: r.height)
+  }
+  fileprivate var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
 struct Placement: Equatable {
   let frame: CGRect
   var horizontal = false
   var alternate: CGRect?
-  private static let gap: CGFloat = 10
-  static let rowStep: CGFloat = 56
-  static let visibleCount = 5
-  static let fixedHeight: CGFloat = 44  // Header and bottom inset, excluding last row gap.
+  private static let metrics = qa_panel_metrics()
+  static let rowStep = CGFloat(metrics.step)
+  static let visibleCount = metrics.visible
+  static let fixedHeight = CGFloat(metrics.fixed)
+
   static func suggestions(
     of ax: CGRect, primaryHeight: CGFloat, visible: [CGRect], count total: Int,
     actionButtons: [CGRect] = []
   ) -> Placement? {
-    func appKit(_ rect: CGRect) -> CGRect {
-      CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
+    // AX uses the primary display's top left. Normalize before calling the
+    // portable layout engine, which uses the same axes as NSScreen.
+    func appKit(_ r: CGRect) -> QARect {
+      QARect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height)
     }
-    let sheet = appKit(ax)
-    func overlap(_ area: CGRect) -> CGFloat {
-      let part = area.intersection(sheet)
-      return part.isNull ? 0 : part.width * part.height
-    }
-    // A window may straddle displays or extend behind the Dock. Never split
-    // suggestions between displays or attach to a completely offscreen sheet.
-    let count = min(total, visibleCount)
-    guard count > 0, !ax.isEmpty, !ax.isInfinite,
-      let screen = visible.max(by: { overlap($0) < overlap($1) }),
-      overlap(screen) > 0
-    else { return nil }
-
-    let left = sheet.minX - screen.minX
-    let right = screen.maxX - sheet.maxX
-    let below = sheet.minY - screen.minY
-    let above = screen.maxY - sheet.maxY
-    // A few pixels of movement shouldn't flip a full-width panel to the
-    // other side. Prefer the right until space becomes constrained.
-    let preferRight = right >= 300 + gap || right + 12 >= left
-    for onRight in [preferRight, !preferRight] {
-      let width = min(300, floor((onRight ? right : left) - gap))
-      guard width >= 180 else { continue }
-      let height = min(screen.height, CGFloat(count) * rowStep + fixedHeight)
-      let x = onRight ? sheet.maxX + gap : sheet.minX - gap - width
-      let y = min(screen.maxY - height, max(screen.minY, sheet.maxY - height))
-      return Placement(frame: CGRect(x: x, y: y, width: width, height: height))
-    }
-
-    // A wide picker often leaves enough space for a single row of cards.
-    let stripHeight: CGFloat = 98
-    let stripWidth = min(screen.width, max(540, CGFloat(count) * 206 + 14))
-    if max(above, below) >= stripHeight + gap,
-      stripWidth >= max(540, CGFloat(count) * 154 + 14)
-    {
-      let x = min(screen.maxX - stripWidth, max(screen.minX, floor(sheet.midX - stripWidth / 2)))
-      let y = below >= above ? sheet.minY - stripHeight - gap : sheet.maxY + gap
-      return Placement(
-        frame: CGRect(x: x, y: y, width: stripWidth, height: stripHeight), horizontal: true)
-    }
-
-    // Even a maximized picker gets a narrow, scrollable column. Reserve the
-    // action area and toolbar and allow a one-click swap to uncover either edge.
-    let inset = screen.insetBy(dx: 8, dy: 8)
-    let width = min(208, inset.width)
-    let natural = CGFloat(count) * rowStep + fixedHeight
-    let minimum = min(rowStep + fixedHeight, inset.height)
-    let controls = actionButtons.map(appKit).filter {
-      $0.intersects(sheet) && $0.intersects(screen)
-    }
-    var bottom = max(inset.minY, sheet.minY + 88)
-    var top = min(inset.maxY, sheet.maxY - 68)
-    for control in controls {
-      if control.midY < screen.midY {
-        bottom = max(bottom, control.maxY + gap)
-      } else {
-        top = min(top, control.minY - gap)
+    guard total > 0, !ax.isEmpty, !ax.isInfinite else { return nil }
+    var panel = QAPanel()
+    let ok = visible.map(QARect.init).withUnsafeBufferPointer { screens in
+      actionButtons.map(appKit).withUnsafeBufferPointer { buttons in
+        qa_place(
+          appKit(ax), screens.baseAddress, screens.count, total,
+          buttons.baseAddress, buttons.count, &panel)
       }
     }
-    bottom = min(bottom, inset.maxY - minimum)
-    top = max(top, bottom + minimum)
-    let slots = max(1, floor((top - bottom - fixedHeight) / rowStep))
-    let height = min(natural, top - bottom, fixedHeight + slots * rowStep)
-    let x1 = inset.minX
-    let x2 = inset.maxX - width
-    let nearLeft = !preferRight
-    let frame = CGRect(x: nearLeft ? x1 : x2, y: top - height, width: width, height: height)
-    let other = CGRect(x: nearLeft ? x2 : x1, y: top - height, width: width, height: height)
-    return Placement(frame: frame, alternate: other)
+    guard ok == 1 else { return nil }
+    return Placement(
+      frame: panel.frame.rect, horizontal: panel.horizontal != 0,
+      alternate: panel.overlay == 0 ? nil : panel.alternate.rect)
   }
 }

@@ -121,10 +121,38 @@ open "dist/QuickAttach Debug.app"
 |`./scripts/demo probe`|由测试宿主打开、取消和重开真实窗口，独立观察者不请求 AX|
 |`./scripts/demo replay`|运行 v0.3 至 v0.5 合成回放，输出在 .local|
 |`./scripts/demo layouts`|切换独立 AppKit 合成场景与布局，不连接真实窗口|
+|`./scripts/performance --compare`|用相同的合成目录和 Release 编译配置对比 v0.11.0 与当前工作区，见[测量方法](../research/performance.md)|
 |`./scripts/bench`|生成三目录千文件，约五分钟，输出 .local/perf.csv 与环境|
 |`python3 research/trials.py`|向标准输出写入空白计划。分析本地副本时传入 CSV 路径，记录只保存在本地|
 
-SwiftPM 使用根 Package.swift。C 接口位于 platforms/macos/Bridge，Rust 决策与桥接分别位于 crates/core、crates/bindings。改动 ABI 时一起修改 Swift 数据结构、头文件和 fixtures/replay.json。研究代码见 [回放记录](../research/README.md)，数据访问和清理见[隐私](privacy.md)。
+## 原生适配与 Rust 核心
+
+Rust 核心通过事件接收外部变化，返回下一步操作。主线程持有一个文件框会话，串行索引队列持有一个文件库。两者各自跟踪当前任务的编号。更换来源或切换窗口会使在途任务失效。时钟由平台传入，同一套逻辑可以在没有窗口、系统授权或真实文件的情况下测试。
+
+| Rust 模块 | 负责的决策 |
+| --- | --- |
+| [runtime](../crates/core/src/runtime.rs) | 首屏与递归扫描、合并通知、双采样配对、重试、补位、复查与发布时机 |
+| [index](../crates/core/src/index.rs) | 内容变动和属性变动的区分、观测历史、分来源排序和补扫条件 |
+| [snapshot](../crates/core/src/snapshot.rs) 和 [live](../crates/core/src/live.rs) | 合并变动区间，处理重排与重复身份，分类移动和编辑，按会话置顶临时图片、统计冲突并排序 |
+| [picker](../crates/core/src/picker.rs) | 合并窗口信号、等待稳定、显示、刷新、撤销和处理选择结果 |
+| [navigation](../crates/core/src/navigation.rs) | 选择目录入口、搜索与重试、选中前复核、读回与滚动、保存框只切目录 |
+| [placement](../crates/core/src/placement.rs) | 显示器选择、面板方向、空间不足时的备用位置和按钮避让 |
+| [pdf](../crates/core/src/pdf.rs) | 每页的差异像素数和正文区域差异统计。选页规则与合成回放共享 |
+| [updates](../crates/core/src/updates.rs) | 检查间隔、失败重试、推迟、跳过和手动检查的优先级 |
+
+### 文件如何进入推荐
+
+[macOS 索引适配器](../platforms/macos/App/Index.swift)管理授权目录、FSEvents、队列和定时器。Swift 从已核对身份的目录句柄批量读取元数据。[Darwin 适配器](../crates/bindings/src/darwin.rs)逐条检查长度和名称范围，解析失败时整批丢弃，重新走 Foundation 枚举。原生端继续核对路径、祖先目录、云端状态和实际文件版本。
+
+两次采样的数字标识交给同一个文件库。Rust 按身份配对，向原生端查询版本是否一致，再按优先级请求核验，直到各来源有足够的可用候选。[候选适配器](../platforms/macos/Shared/Catalog.swift)保留前后两组不可变的原生对象，只传递变化区间的标识。排序结果通过当前数组的行号关联文件。路径和名称留在平台侧。
+
+### 如何选中文件
+
+[窗口适配器](../platforms/macos/App/Attachment.swift)将探测结果交给 Rust。[原生选择适配器](../platforms/macos/App/NativePicker.swift)执行受限的辅助功能操作，检查前台应用、原窗口、文件身份、所在目录和实际选中行。只有读回确认目标在视野内才显示选中成功。访达使用系统定位功能。最终的上传、打开或保存仍由用户确认。AppKit、Quick Look、Core Graphics、系统权限、更新验签和安装由原生层负责。
+
+[公共 C 头文件](../crates/bindings/include/quick.h)与 [Rust 接口](../crates/bindings/src/)一起维护。每个句柄在同一时刻只有一个调用者，回调只在当前调用内有效，禁止重入同一文件库。SwiftPM 使用根目录的 `Package.swift`。新增平台时可直接复用 `quick-core`，需要另行实现文件访问、窗口识别与交互、界面和安装等平台能力。
+
+PDF 对比在用户主动操作后逐页执行。像素缓冲区在调用期间只读借用，不跨页保存。研究回放继续使用 v1 JSON 接口，协议更改时同步更新 `fixtures/replay.json`。测试详见[回放记录](../research/README.md)，数据访问和清理见[隐私](privacy.md)。
 
 ## 清理和卸载
 

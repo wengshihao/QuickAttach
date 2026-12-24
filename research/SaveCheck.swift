@@ -150,15 +150,22 @@ func runBench(_ app: App) {
       // A held press may never be retargeted. Release it outside the row
       // and check that the queue catches up even without another update.
       let row = app.recentScroll!.items[2] as! Row
+      // A synthetic mouse event does not change NSEvent.pressedMouseButtons.
+      // Exercise both halves of the production guard without real input.
+      app.pressedMouseButtonsForTest = 1
       row.down = NSEvent.mouseEvent(
         with: .leftMouseDown, location: .zero, modifierFlags: [],
         timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
       app.latest = [rows[3]] + rows.prefix(3) + rows.dropFirst(4)
       app.followManual()
       precondition(app.dirty && app.current[2].file == manualChoice)
+      app.pressedMouseButtonsForTest = 0
+      let pointer = NSEvent.mouseLocation
+      app.panel.setFrameOrigin(NSPoint(x: pointer.x + 10, y: pointer.y - 100))
       row.down = nil
       app.followManual()
       precondition(!app.dirty && app.selectedFile == manualChoice && app.selected == 3)
+      app.pressedMouseButtonsForTest = nil
       app.latest = rows
       app.panel.orderOut(nil)
       print("PASS: five-level workbook, exact route, excluded lock file, hover and refresh")

@@ -1,151 +1,23 @@
-import AppKit
-import CoreServices
+import Bridge
+import Foundation
 import Shared
 
-struct Grant: Codable {
-  var id = UUID().uuidString
-  var enabled = true
-  var data: Data
-  var key: String
-  // A missing key predates the checkbox. Only an explicit opt-out means
-  // top-level files only. Paused and removed sources stay out of the index.
-  static let defaultSubfolders = true
-  private var subfolders: Bool?
-  var includesSubfolders: Bool {
-    get { subfolders ?? Self.defaultSubfolders }
-    set { subfolders = newValue }
-  }
-  init?(_ url: URL, includesSubfolders: Bool = Grant.defaultSubfolders) {
-    guard
-      let data = try? url.bookmarkData(
-        options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil),
-      let source = Source(id: id, url: url)
-    else { return nil }
-    self.data = data
-    key = source.key
-    subfolders = includesSubfolders
-  }
-  func resolve() -> Source? {
-    var stale = false
-    guard
-      let u = try? URL(
-        resolvingBookmarkData: data, options: [.withoutUI, .withoutMounting], relativeTo: nil,
-        bookmarkDataIsStale: &stale),
-      !stale, let s = Source(id: id, url: u), s.key == key
-    else { return nil }
-    return s
-  }
-}
-
-/// FSEvents is advisory. A sweep after a gap cannot confer observed recency.
-final class Watch {
-  var stream: FSEventStreamRef?
-  enum Scope { case item, subtree }
-  struct Hint {
-    var gap = false
-    var changes = [String: Scope]()
-  }
-  final class Context {
-    let recursive: Bool
-    let onHint: (Hint) -> Void
-    init(_ recursive: Bool, _ handler: @escaping (Hint) -> Void) {
-      self.recursive = recursive
-      onHint = handler
-    }
-  }
-  init(_ url: URL, _ queue: DispatchQueue, recursive: Bool, _ notify: @escaping (Hint) -> Void) {
-    let context = Context(recursive, notify)
-    defer { withExtendedLifetime(context) {} }
-    var ctx = FSEventStreamContext(
-      version: 0, info: Unmanaged.passUnretained(context).toOpaque(),
-      retain: { ptr in
-        guard let ptr else { return nil }
-        return UnsafeRawPointer(Unmanaged<Context>.fromOpaque(ptr).retain().toOpaque())
-      },
-      release: { ptr in
-        if let ptr { Unmanaged<Context>.fromOpaque(ptr).release() }
-      },
-      copyDescription: nil)
-    stream = FSEventStreamCreate(
-      nil,
-      { _, info, count, paths, flags, _ in
-        guard let info else { return }
-        let gap = UInt32(
-          kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped
-            | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagRootChanged
-            | kFSEventStreamEventFlagMount | kFSEventStreamEventFlagUnmount)
-        let context = Unmanaged<Context>.fromOpaque(info).takeUnretainedValue()
-        var hint = Hint()
-        hint.gap = (0..<count).contains { flags[$0] & gap != 0 }
-        if !hint.gap {
-          let array = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue()
-          if let names = array as? [String], names.count == count {
-            let structural = UInt32(
-              kFSEventStreamEventFlagItemCreated
-                | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed)
-            for i in 0..<count {
-              if flags[i] & UInt32(kFSEventStreamEventFlagItemIsDir) != 0 {
-                if context.recursive && flags[i] & structural != 0 {
-                  hint.changes[names[i]] = .subtree
-                }
-              } else {
-                if hint.changes[names[i]] == nil { hint.changes[names[i]] = .item }
-              }
-            }
-          } else {
-            hint.gap = true
-          }
-        }
-        context.onHint(hint)
-      }, &ctx, [url.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.035,
-      UInt32(
-        kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot
-          | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagUseCFTypes))
-    if let s = stream {
-      FSEventStreamSetDispatchQueue(s, queue)
-      if !FSEventStreamStart(s) {
-        FSEventStreamInvalidate(s)
-        FSEventStreamRelease(s)
-        stream = nil
-      }
-    }
-  }
-  deinit {
-    if let s = stream {
-      FSEventStreamStop(s)
-      FSEventStreamInvalidate(s)
-      FSEventStreamRelease(s)
-    }
-  }
-}
+/// Serial executor for the Rust library. Owns native capabilities, never scan policy.
 final class Index {
   let queue = DispatchQueue(
     label: "app.quickattach.files", qos: .userInitiated, autoreleaseFrequency: .workItem)
   private var sources = [Source](), watch = [Watch](), catalog = Catalog()
   private var missing = Set<String>(), pool = [File]()
-  private var ticket = 0, epoch = 0, session = UUID().uuidString
-  private var prior = [String: Stamp]()
+  private var epoch = 0, session = UUID().uuidString
   private var observed = [String: Int64]()
-  private var priming = false
   private var activeGrants = [Grant]()
   private var audit: DispatchWorkItem?
   private var visible = false
-  private var lastAudit = 0.0, started = 0.0, scanCost = 0.0
   private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
-  private var auditInterval: TimeInterval {
-    // FSEvents drives normal saves. Reconcile silent gaps even when the
-    // panel stays open. Back off for expensive trees and when hidden.
-    let active = visible || !missing.isEmpty || watch.contains { $0.stream == nil }
-    return max(active ? 3 : 180, scanCost * (active ? 20 : 100))
-  }
-  private var scanPending = false
+  private var state: QACommand { qa_drive(catalog.service, UInt8(QA_STATE), uptime) }
   private var recursive = Set<String>(), rootKeys = Set<String>()
   private var changes = [String: [String: Watch.Scope]]()
-  private var truncated = Set<String>()
-  private var fullScan = false
-  private var fullScanPending = false
   private var settling = [Sample]()
-  private var lastFullCount = 0
   private var scanLease = Progress(totalUnitCount: 1)
   private var currentLease = Progress(totalUnitCount: 1)
   #if QA_PREVIEW
@@ -161,35 +33,25 @@ final class Index {
     let lease = Progress(totalUnitCount: 1)
     scanLease = lease
     queue.async { [self] in
-      self.ticket += 1
       self.currentLease = lease
       self.recursive = Set(grants.filter { $0.enabled && $0.includesSubfolders }.map(\.id))
       self.rootKeys = Set(grants.map(\.key))
       self.changes = [:]
-      self.truncated = []
-      self.fullScan = false
-      self.fullScanPending = false
       self.settling = []
-      self.lastFullCount = 0
       self.epoch = epoch
       self.watch = []
       self.sources = []
       self.pool = []
-      self.prior = [:]
       self.observed = [:]
       self.audit?.cancel()
       self.audit = nil
       self.activeGrants = clear ? [] : grants.filter(\.enabled)
-      self.lastAudit = 0
-      self.scanCost = 0
       self.missing = []
-      self.priming = false
-      self.scanPending = false
       self.catalog = Catalog()
       self.pastePending = false
       if clear { return }
       self.connect()
-      self.schedule(snapshot: true, prime: !self.recursive.isEmpty)
+      self.drive(self.recursive.isEmpty ? QA_RESET : QA_PRIME)
     }
   }
 
@@ -219,14 +81,14 @@ final class Index {
           if self.skipEventsForTest { return }
         #endif
         if hint.gap {
-          self.schedule(snapshot: true)
+          self.drive(QA_RESET)
           return
         }
         for (raw, scope) in hint.changes {
           let path =
             raw.hasPrefix(physicalPrefix) ? prefix + raw.dropFirst(physicalPrefix.count) : raw
           guard path.hasPrefix(prefix), (self.changes[g.id]?.count ?? 0) < 512 else {
-            self.schedule(snapshot: true)
+            self.drive(QA_RESET)
             return
           }
           if !g.includesSubfolders && (path as NSString).deletingLastPathComponent != s.url.path {
@@ -236,7 +98,7 @@ final class Index {
             self.changes[g.id, default: [:]][path] = scope
           }
         }
-        if self.changes[g.id] != nil { self.schedule() }
+        if self.changes[g.id] != nil { self.drive(QA_EVENT) }
       }
       if let existing {
         sources[existing] = s
@@ -250,12 +112,14 @@ final class Index {
 
   private func planAudit() {
     audit?.cancel()
-    guard !activeGrants.isEmpty, !currentLease.isCancelled, !fullScan else { return }
-    let job = DispatchWorkItem { [weak self] in self?.requestScan(full: true) }
+    guard !activeGrants.isEmpty, !currentLease.isCancelled else { return }
+    let needed = visible || !missing.isEmpty || watch.contains { $0.stream == nil }
+    let delay = qa_audit_delay(catalog.service, uptime, needed ? 1 : 0)
+    guard delay >= 0 else { return }
+    let job = DispatchWorkItem { [weak self] in self?.drive(QA_AUDIT) }
     audit = job
-    queue.asyncAfter(deadline: .now() + max(0, lastAudit + auditInterval - uptime), execute: job)
+    queue.asyncAfter(deadline: .now() + delay, execute: job)
   }
-
   func setVisible(_ value: Bool) {
     queue.async {
       guard self.visible != value else { return }
@@ -263,36 +127,16 @@ final class Index {
       self.planAudit()
     }
   }
-
-  func wake() {
-    queue.async {
-      guard !self.activeGrants.isEmpty else { return }
-      self.schedule(snapshot: true)
-    }
-  }
-
-  private func requestScan(full: Bool) {
-    guard !activeGrants.isEmpty else { return }
-    if full {
-      // Keep both stability samples at the same scope.
-      if scanPending {
-        if !fullScan { fullScanPending = true }
-        return
-      }
-      fullScan = true
-    }
-    schedule()
-  }
-
+  func wake() { queue.async { self.drive(QA_RESET) } }
   func reconcile(full: Bool = false) {
-    queue.async { self.requestScan(full: full) }
+    queue.async { self.drive(full ? QA_AUDIT : QA_RECONCILE) }
   }
 
   func open(_ session: String) {
     queue.async {
       self.session = session
-      if !self.pool.isEmpty || !self.scanPending { self.publish() }
-      self.requestScan(full: false)
+      if self.state.open_ready != 0 { self.publish() }
+      self.drive(QA_RECONCILE)
     }
   }
   func add(_ f: File, session: String, epoch: Int) {
@@ -312,152 +156,179 @@ final class Index {
   }
   // The first pass needs only filesystem metadata. Keep type and cloud
   // lookups out of the per-file loop for large directories.
-  private struct Sample: Equatable {
+  private struct Sample {
     let source: Source
-    let url: URL
+    let name: String
     let stamp: Stamp
+    // Only a cached local row with no matching event can take this path.
+    // Its origin is deliberately excluded from the stability comparison.
+    var carried = false
+    func matches(_ other: Sample) -> Bool {
+      stamp == other.stamp && name == other.name && source == other.source
+    }
+    var url: URL { source.url.appendingPathComponent(name, isDirectory: false) }
   }
-  private typealias Samples = [String: Sample]
+  // Rust pairs both passes by identity. The adapter retains only the native
+  // rows needed to compare directory identity, spelling and file stamps.
+  private typealias Samples = [Sample]
 
-  private func schedule(snapshot: Bool = false, prime: Bool = false) {
-    // Additional events join the current sample instead of pushing its
-    // deadline out. Changes during verification get another stability check.
-    guard snapshot || !scanPending else { return }
-    scanPending = true
-    ticket += 1
-    let token = ticket
-    if snapshot {
-      fullScan = true
-      fullScanPending = false
-      settling = []
-      priming = prime
+  private func drive(_ event: Int) {
+    guard !activeGrants.isEmpty, !currentLease.isCancelled else { return }
+    if event == QA_RESET || event == QA_PRIME {
       changes = [:]
+      settling = []
     }
-    queue.async { [self] in
-      guard ticket == token, !currentLease.isCancelled else { return }
-      if fullScan {
-        audit?.cancel()
-        started = uptime
-        if !priming { connect() }
-      }
-      verify(autoreleasepool { read() }, token: token)
-    }
+    run(qa_drive(catalog.service, UInt8(event), uptime))
   }
 
-  private func verify(_ before: Samples, token: Int) {
-    queue.asyncAfter(deadline: .now() + 0.11) { [self] in
-      guard ticket == token, !currentLease.isCancelled else { return }
-      let after = autoreleasepool { read() }
-      guard !currentLease.isCancelled else { return }
-      let stable = after.filter { before[$0.key] == $0.value }
-      let now = millis()
-      observed = observed.filter { stable[$0.key] != nil }
-      for (id, entry) in stable where prior[id] != entry.stamp {
-        // A chmod, Finder tag or other ctime-only change must not promote
-        // an old document to the top of the list.
-        if let old = prior[id], old.sameContentStamp(as: entry.stamp) { continue }
-        let hints = changes[entry.source.id]
-        guard let hints else {
-          observed[id] = nil
-          continue
-        }
-        let path = entry.source.url.path + "/" + entry.url.lastPathComponent
-        let event =
-          hints[path] != nil
-          || hints.contains(where: {
-            $0.value == .subtree && path.hasPrefix($0.key + "/")
-          })
-        observed[id] = event ? now : nil
-      }
-      if fullScan {
-        prior = stable.mapValues { $0.stamp }
-        lastFullCount = prior.count
-      } else {
-        // Remember stamps for cold descendants, but retain neither their
-        // names nor URLs between scans.
-        for (id, item) in stable { prior[id] = item.stamp }
-      }
-      if fullScan { truncated.removeAll() }
-      pool = autoreleasepool { candidates(stable, now: now) }
-      // Don't flash a false empty state between the shallow and deep passes.
-      if !priming || !pool.isEmpty { publish() }
-      if priming {
-        // An ongoing top-level download must not starve discovery below it.
-        priming = false
-        scanPending = false
-        schedule()
-        return
-      }
-      if fullScan {
-        lastAudit = uptime
-        scanCost = max(0, lastAudit - started - 0.11)
-        fullScan = false
-      }
-      settling = after.compactMap { stable[$0.key] == nil ? $0.value : nil }
-      if !settling.isEmpty {
-        // Retry just the unstable paths, even if they were found during
-        // a full scan. Never walk the whole tree in a loop during a save.
-        verify(after, token: token)
-      } else {
-        scanPending = false
-        changes = [:]
-        // If a batch deletion exhausted a capped source, refill from its
-        // older branches without requiring a second filesystem event.
-        let refill = truncated.contains { id in
-          pool.lazy.filter { $0.source.id == id }.prefix(Catalog.recentLimit).count
-            < Catalog.recentLimit
-        }
-        fullScan = refill || fullScanPending || prior.count > lastFullCount + 1024
-        fullScanPending = false
-        if fullScan { schedule() } else { planAudit() }
-      }
-    }
-  }
-
-  private func candidates(_ stable: Samples, now: Int64) -> [File] {
-    var result = [File]()
-    for group in Dictionary(grouping: stable.values, by: { $0.source.id }).values {
-      // Match recent-v2's order before trimming the per-folder pool.
-      let ordered = group.sorted { a, b in
-        let t = min(now, observed[a.stamp.key] ?? a.stamp.modified)
-        let u = min(now, observed[b.stamp.key] ?? b.stamp.modified)
-        if t != u { return t > u }
-        let m = min(now, a.stamp.modified)
-        let n = min(now, b.stamp.modified)
-        return m == n ? a.stamp.key < b.stamp.key : m > n
-      }
-      var remaining = 200
-      for item in ordered {
-        // Only fully validated files enter the Rust catalog. Backfill from
-        // older rows when a high-ranked file is unavailable or has changed.
-        guard let file = File(source: item.source, url: item.url),
-          file.stamp == item.stamp
-        else { continue }
-        result.append(file)
-        remaining -= 1
-        if remaining == 0 {
-          truncated.insert(item.source.id)
-          break
-        }
-      }
-    }
-    return result
-  }
-
-  private func read() -> Samples {
-    var all = Samples()
+  private func run(_ step: QACommand, before: Samples? = nil) {
     let lease = currentLease
-    func record(_ folder: Source, _ url: URL, _ stamp: Stamp) {
-      if all[stamp.key] == nil {
-        all[stamp.key] = Sample(source: folder, url: url, stamp: stamp)
+    switch Int(step.effect) {
+    case QA_READ:
+      queue.async { [self] in
+        guard currentLease === lease, !lease.isCancelled, state.ticket == step.ticket else {
+          return
+        }
+        if step.full != 0 {
+          audit?.cancel()
+          if step.shallow == 0 { connect() }
+        }
+        let rows = autoreleasepool { read(first: true) }
+        guard !lease.isCancelled else { return }
+        run(
+          qa_drive(catalog.service, UInt8(rows.isEmpty ? QA_EMPTY : QA_SAMPLED), uptime),
+          before: rows)
       }
+    case QA_VERIFY:
+      guard let before else { return }
+      queue.asyncAfter(deadline: .now() + step.delay) { [self] in
+        guard currentLease === lease, !lease.isCancelled, state.ticket == step.ticket else {
+          return
+        }
+        let after = autoreleasepool { read() }
+        guard !lease.isCancelled else { return }
+        let next = autoreleasepool { settle(before, after) }
+        guard !lease.isCancelled else { return }
+        if Int(next.effect) == QA_FAILED {
+          catalog = Catalog()
+          pool = []
+          settling = []
+          observed = [:]
+          changes = [:]
+          publish(failed: true)
+          planAudit()
+          return
+        }
+        if next.publish != 0 { publish() }
+        if Int(next.effect) != QA_VERIFY {
+          if step.shallow == 0 { changes = [:] }
+          settling = []
+        }
+        run(next, before: after)
+      }
+    case QA_SCHEDULE: planAudit()
+    default: break
+    }
+  }
+
+  /// Review only rows requested by the engine. Never reuse cloud metadata
+  /// or transfer a click across identity, directory or file version changes.
+  private final class Review {
+    let old: [File], before: Samples, items: Samples, full: Bool
+    let changes: [String: [String: Watch.Scope]], subtrees: [String: [String]]
+    let ordinals: [String: UInt32]
+    var files = [File](), times = [String: Int64](), retry = [Sample]()
+    init(_ owner: Index, _ before: Samples, _ items: Samples) {
+      old = owner.pool
+      self.before = before
+      self.items = items
+      full = owner.state.full != 0
+      changes = owner.changes
+      subtrees = owner.changes.mapValues {
+        $0.compactMap { $0.value == .subtree ? $0.key + "/" : nil }
+      }
+      ordinals = Dictionary(
+        uniqueKeysWithValues: owner.sources.enumerated().map { ($1.id, UInt32($0)) })
+    }
+    func inspect(_ index: Int, before prior: Int) -> QASample {
+      let item = items[index]
+      let id = item.source.id
+      let notified: Bool
+      if !item.carried, let hints = changes[id] {
+        let path = item.source.url.path + "/" + item.name
+        notified = hints[path] != nil || subtrees[id]?.contains { path.hasPrefix($0) } == true
+      } else {
+        notified = false
+      }
+      return item.stamp.sample(
+        source: ordinals[id] ?? UInt32.max,
+        stable: before.indices.contains(prior) && before[prior].matches(item), notified: notified)
+    }
+    func accept(_ plan: QASelection, previous: Int) -> UInt8 {
+      let row = items[plan.index]
+      if plan.retry != 0 {
+        retry.append(row)
+        return 0
+      }
+      let file: File
+      if old.indices.contains(previous),
+        !old[previous].isCloudItem, old[previous].stamp == row.stamp,
+        old[previous].source == row.source, old[previous].name == row.name,
+        !full || Stamp.read(old[previous].url) == row.stamp
+      {
+        file = old[previous]
+      } else {
+        guard let fresh = File(source: row.source, url: row.url), fresh.stamp == row.stamp else {
+          return 0
+        }
+        file = fresh
+      }
+      if plan.observed != 0 { times[file.id] = plan.observed_at }
+      files.append(file)
+      return 1
+    }
+  }
+
+  private func settle(_ before: Samples, _ after: Samples) -> QACommand {
+    let review = Review(self, before, after)
+    let context = Unmanaged.passUnretained(review).toOpaque()
+    let step = before.map { $0.stamp.opaqueID }.withUnsafeBufferPointer { first in
+      after.map { $0.stamp.opaqueID }.withUnsafeBufferPointer { second in
+        qa_settle(
+          catalog.service, first.baseAddress, first.count, second.baseAddress, second.count,
+          sources.count, millis(), { ProcessInfo.processInfo.systemUptime }, context,
+          { ptr, index, prior, out in
+            out!.pointee = Unmanaged<Review>.fromOpaque(ptr!).takeUnretainedValue().inspect(
+              index, before: prior)
+          },
+          { ptr, row, previous in
+            Unmanaged<Review>.fromOpaque(ptr!).takeUnretainedValue().accept(row, previous: previous)
+          })
+      }
+    }
+    pool = review.files
+    observed = review.times
+    settling = review.retry
+    return step
+  }
+
+  private func read(first: Bool = false) -> Samples {
+    let scope = state
+    let fullScan = scope.full != 0
+    let priming = scope.shallow != 0
+    let eventOnly = scope.incremental != 0
+    var all = Samples()
+    all.reserveCapacity(fullScan ? scope.reserve : pool.count)
+    let lease = currentLease
+    func record(_ folder: Source, _ name: String, _ stamp: Stamp) {
+      all.append(Sample(source: folder, name: name, stamp: stamp))
     }
     let cancelled = { lease.isCancelled }
     for source in sources {
       guard !cancelled() else { break }
       let tree = FolderTree(root: source, otherRoots: rootKeys)
       if fullScan {
-        if tree.visit(
+        if tree.visitNames(
           source, recursive: !priming && recursive.contains(source.id),
           cancelled: cancelled, file: record)
         {
@@ -480,7 +351,7 @@ final class Index {
             continue
           }
           covered.append(path + "/")
-          _ = tree.visit(folder, recursive: true, cancelled: cancelled, file: record)
+          _ = tree.visitNames(folder, recursive: true, cancelled: cancelled, file: record)
           continue
         }
         let directory = (path as NSString).deletingLastPathComponent
@@ -491,29 +362,46 @@ final class Index {
         let url = parent.url.appendingPathComponent(
           (path as NSString).lastPathComponent, isDirectory: false)
         guard url.path == path, File.acceptsName(url), let stamp = Stamp.read(url) else { continue }
-        record(parent, url, stamp)
+        record(parent, url.lastPathComponent, stamp)
       }
     }
     if !fullScan {
       for item in settling where !cancelled() && item.source.valid {
-        if let stamp = Stamp.read(item.url) { record(item.source, item.url, stamp) }
+        if let stamp = Stamp.read(item.url) { record(item.source, item.name, stamp) }
       }
       let groups = Dictionary(grouping: pool, by: { $0.source.key })
+      var pass = Source.ValidationPass()
       for files in groups.values {
-        guard !cancelled(), let parent = files.first?.source, parent.valid else { continue }
-        for file in files where all[file.id] == nil {
-          if let stamp = Stamp.read(file.url) { record(parent, file.url, stamp) }
+        guard !cancelled(), let parent = files.first?.source else { continue }
+        // A normal file event invalidates its paths, not every sibling. Keep
+        // checking ancestors, cloud items, structural events and unstable files.
+        // For removals/replacements the old ID at a touched path must not survive.
+        let hints = changes[parent.id]
+        let carry = eventOnly && hints?.values.contains(.subtree) != true
+        // An unchanged row does not read through the parent on pass one.
+        // Verify its ancestor chain before carrying it into the result.
+        if carry && !files.contains(where: { $0.isCloudItem }) {
+          if !first && !pass.accepts(parent) { continue }
+        } else if !parent.valid {
+          continue
+        }
+        for file in files {
+          if carry && !file.isCloudItem && hints?[file.path] == nil {
+            all.append(Sample(source: parent, name: file.name, stamp: file.stamp, carried: true))
+          } else if !carry || file.isCloudItem, let stamp = Stamp.read(file.url) {
+            record(parent, file.name, stamp)
+          }
         }
       }
     }
     return all
   }
-  private func publish() {
+  private func publish(failed: Bool = false) {
     let e = epoch
     let p = pastePending
     let origin = session
     pastePending = false
-    let ranked = try? catalog.replace(pool, observed: observed, session: session)
+    let ranked = failed ? nil : try? catalog.replace(pool, observed: observed, session: session)
     let errors = ranked == nil ? missing.union(["core"]) : missing
     DispatchQueue.main.async { self.update?(ranked ?? [], errors, e, origin, p) }
   }

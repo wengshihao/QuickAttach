@@ -31,11 +31,35 @@ struct FolderTree {
     _ start: Source, recursive: Bool, cancelled: () -> Bool,
     file: (Source, URL, Stamp) -> Void
   ) -> Bool {
+    visitNames(start, recursive: recursive, cancelled: cancelled) { parent, name, stamp in
+      file(parent, parent.url.appendingPathComponent(name, isDirectory: false), stamp)
+    }
+  }
+
+  func visitNames(
+    _ start: Source, recursive: Bool, cancelled: () -> Bool,
+    file: (Source, String, Stamp) -> Void
+  ) -> Bool {
     var pending = [start]
     while let folder = pending.popLast() {
       guard !cancelled() else { return false }
       let listed = autoreleasepool { () -> Bool in
-        guard folder.valid,
+        guard folder.valid else { return false }
+        if let entries = DirectoryEntry.list(folder, cancelled: cancelled) {
+          for (i, entry) in entries.enumerated() {
+            if i.isMultiple(of: 128) && cancelled() { return false }
+            if let stamp = entry.stamp {
+              file(folder, entry.name, stamp)
+            } else if recursive,
+              let sub = child(
+                folder.url.appendingPathComponent(entry.name, isDirectory: true), of: folder)
+            {
+              pending.append(sub)
+            }
+          }
+          return true
+        }
+        guard !cancelled(), folder.valid,
           let urls = try? FileManager.default.contentsOfDirectory(
             at: folder.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
         else { return false }
@@ -43,7 +67,7 @@ struct FolderTree {
           if i.isMultiple(of: 128) && cancelled() { return false }
           guard File.acceptsName(url) else { continue }
           if let stamp = Stamp.read(url) {
-            file(folder, url, stamp)
+            file(folder, url.lastPathComponent, stamp)
           } else if recursive, let subfolder = child(url, of: folder) {
             pending.append(subfolder)
           }

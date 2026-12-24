@@ -1,8 +1,18 @@
 //! Portable rules. No system clock, absolute paths or platform handles.
+pub mod index;
+mod live;
+pub use live::{Change, LiveCatalog, LivePick};
+pub mod navigation;
+pub mod pdf;
+pub mod picker;
+pub mod placement;
+pub mod runtime;
 pub mod session;
+pub mod snapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 #[derive(Clone, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -81,6 +91,33 @@ struct Weights {
 }
 const POLICY: &str = include_str!("../context-v1.json");
 
+fn weights() -> &'static Weights {
+    static WEIGHTS: OnceLock<Weights> = OnceLock::new();
+    WEIGHTS.get_or_init(|| serde_json::from_str(POLICY).expect("versioned constants"))
+}
+
+fn score(now: i64, recent: i64) -> f64 {
+    2f64.powf(-(now.saturating_sub(recent) as f64) / weights().half_life_ms)
+}
+
+impl Entry {
+    fn next(file: Event, old: Option<&Entry>) -> Option<Self> {
+        let observed = match file.kind.as_str() {
+            "added" | "changed" | "paste" => Some(file.at),
+            "moved" => old.and_then(|p| p.observed),
+            "snapshot" | "removed" => None,
+            _ => return None,
+        };
+        Some(Self { file, observed })
+    }
+
+    fn pinned(&self, session: &str) -> bool {
+        !session.is_empty()
+            && self.file.kind == "paste"
+            && self.file.generated_in.as_deref() == Some(session)
+    }
+}
+
 impl Engine {
     pub fn ingest(&mut self, events: Vec<Event>) {
         for e in events {
@@ -100,14 +137,9 @@ impl Engine {
             if previous.is_some_and(|p| p.file.revision >= e.revision) {
                 continue;
             }
-            let observed = match e.kind.as_str() {
-                "added" | "changed" | "paste" => Some(e.at),
-                "moved" => previous.and_then(|p| p.observed),
-                "snapshot" | "removed" => None,
-                _ => continue,
-            };
-            self.entries
-                .insert(e.id.clone(), Entry { file: e, observed });
+            if let Some(entry) = Entry::next(e, previous) {
+                self.entries.insert(entry.file.id.clone(), entry);
+            }
         }
     }
     pub fn resolves(&self, id: &str, revision: u64) -> bool {
@@ -118,7 +150,7 @@ impl Engine {
         })
     }
     pub fn suggest(&self, c: &Context) -> Decision {
-        let w: Weights = serde_json::from_str(POLICY).expect("versioned constants");
+        let w = weights();
         let mut items = Vec::new();
         let mut groups = BTreeMap::new();
         let mut choices: BTreeMap<&str, usize> = BTreeMap::new();
@@ -151,7 +183,7 @@ impl Engine {
                 "modified"
             }];
             let recent_at = p.observed.unwrap_or(f.mtime).min(c.now);
-            let mut score = 2f64.powf(-(c.now.saturating_sub(recent_at) as f64) / w.half_life_ms);
+            let mut score = score(c.now, recent_at);
             let generated =
                 f.generated_in.as_ref() == Some(&c.session_id) && !c.session_id.is_empty();
             if c.policy == "context-v1" {
@@ -176,7 +208,7 @@ impl Engine {
                     reasons.push("history")
                 }
             }
-            if generated && f.kind == "paste" {
+            if p.pinned(&c.session_id) {
                 reasons.push("pinned")
             }
             if let Some(g) = &f.group {
@@ -276,7 +308,8 @@ impl Engine {
     }
 }
 
-#[derive(Deserialize)]
+#[repr(C)]
+#[derive(Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Page {
     pub area: u64,
     pub interior: u64,
@@ -293,3 +326,4 @@ pub fn page(pages: &[Page], interior: bool) -> Option<usize> {
     }
     winner
 }
+pub mod updates;

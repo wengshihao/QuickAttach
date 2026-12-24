@@ -116,17 +116,32 @@ final class HotKey {
       == noErr
   }
 }
-func pathLabel(_ f: File, among rows: [Candidate]) -> String {
-  if f.temporary { return L("Pasted image · Temporary PNG") }
-  let url = f.source.url
-  let others = rows.map { $0.file.source.url }.filter { $0 != url }
-  for i in 1...url.pathComponents.count {
-    let suffix = url.pathComponents.suffix(i)
-    if !others.contains(where: { $0.pathComponents.suffix(i) == suffix }) {
-      return suffix.joined(separator: "/")
+/// One suffix index per list, shared by visible and subsequently scrolled rows.
+/// A folder counts only once, even when it contains several of the suggestions.
+struct FolderLabels {
+  private let names: [URL: String]
+  init(_ rows: [Candidate]) {
+    let urls = Set(rows.lazy.map { $0.file.source.url })
+    var counts = [ArraySlice<String>: Int]()
+    let folders = urls.map { ($0, $0.pathComponents) }
+    for (_, parts) in folders {
+      for i in parts.indices { counts[parts[i...], default: 0] += 1 }
     }
+    var result = [URL: String]()
+    for (url, parts) in folders {
+      let unique = parts.indices.reversed().first { counts[parts[$0...]] == 1 }
+      result[url] = unique.map { parts[$0...].joined(separator: "/") } ?? url.path
+    }
+    names = result
   }
-  return url.path
+  subscript(file: File) -> String {
+    if file.temporary { return L("Pasted image · Temporary PNG") }
+    return names[file.source.url] ?? file.source.url.path
+  }
+}
+
+func pathLabel(_ f: File, among rows: [Candidate]) -> String {
+  FolderLabels(rows)[f]
 }
 func age(_ row: Candidate, compact: Bool = false) -> String {
   let d = Date(timeIntervalSince1970: Double(row.pick.recentAt) / 1000)

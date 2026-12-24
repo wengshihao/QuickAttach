@@ -1,3 +1,4 @@
+import Bridge
 import CoreGraphics
 import Foundation
 
@@ -70,29 +71,19 @@ public final class PDFPair {
     guard let a = x.makeImage(), let b = y.makeImage() else { throw PDFIssue.invalid }
     return (a, b)
   }
-  func difference(_ n: Int) throws -> [String: Int] {
+  private func difference(_ n: Int) throws -> QAPage {
     let (a, b) = try raster(n)
-    guard let x = a.data?.assumingMemoryBound(to: UInt8.self),
+    guard a.width == b.width, a.height == b.height, a.bytesPerRow == a.width * 4,
+      b.bytesPerRow == a.bytesPerRow,
+      let x = a.data?.assumingMemoryBound(to: UInt8.self),
       let y = b.data?.assumingMemoryBound(to: UInt8.self)
     else { throw PDFIssue.invalid }
-    defer { withExtendedLifetime((a, b)) {} }
-    var area = 0
-    var inner = 0
-    for row in 0..<a.height {
-      let start = row * a.bytesPerRow
-      if memcmp(x + start, y + start, a.bytesPerRow) == 0 { continue }
-      var changed = 0
-      for i in stride(from: start, to: start + a.bytesPerRow, by: 4) {
-        if abs(Int(x[i]) - Int(y[i])) > 12 || abs(Int(x[i + 1]) - Int(y[i + 1])) > 12
-          || abs(Int(x[i + 2]) - Int(y[i + 2])) > 12
-        {
-          changed += 1
-        }
-      }
-      area += changed
-      if row >= a.height * 15 / 100 && row < a.height - a.height * 15 / 100 { inner += changed }
+    var summary = QAPage()
+    let ok = withExtendedLifetime((a, b)) {
+      qa_pdf_difference(x, y, a.height * a.bytesPerRow, a.width, a.height, &summary)
     }
-    return ["area": area, "interior": inner]
+    guard ok == 1 else { throw PDFIssue.invalid }
+    return summary
   }
   public func compare(cancelled: () -> Bool = { false }) throws -> Digest {
     let count = left.numberOfPages
@@ -100,16 +91,16 @@ public final class PDFPair {
       return Digest(area: nil, interior: nil, count: count, identical: true, pages: [])
     }
     let start = ProcessInfo.processInfo.systemUptime
-    var pages = [[String: Int]]()
+    var pages = [QAPage]()
     for n in 1...count {
       if cancelled() { throw PDFIssue.timeout }
       pages.append(try autoreleasepool { try difference(n) })
       if ProcessInfo.processInfo.systemUptime - start > 12 || cancelled() { throw PDFIssue.timeout }
     }
-    let data = try Engine().call(["pages": pages])
-    let result = try JSONDecoder().decode([String: Int?].self, from: data)
+    let result = pages.withUnsafeBufferPointer { qa_pdf_best($0.baseAddress, $0.count) }
     return Digest(
-      area: result["area"] ?? nil, interior: result["interior"] ?? nil, count: count,
-      identical: false, pages: pages)
+      area: result.area == 0 ? nil : Int(result.area),
+      interior: result.interior == 0 ? nil : Int(result.interior), count: count,
+      identical: false, pages: pages.map { ["area": Int($0.area), "interior": Int($0.interior)] })
   }
 }

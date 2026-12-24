@@ -1,16 +1,13 @@
 import AppKit
+import Bridge
 
 enum UpdateSchedule {
-  static let interval: TimeInterval = 3600
-  static let reminder: TimeInterval = 24 * 3600
-
+  static let reminder = qa_update_reminder()
   static func delay(last: Date?, now: Date = Date()) -> TimeInterval {
-    guard let last, last <= now else { return 45 }
-    return max(45, interval - now.timeIntervalSince(last))
+    qa_update_delay(last.map { now.timeIntervalSince($0) } ?? -1, 0)
   }
-
   static func retry(_ failures: Int) -> TimeInterval {
-    min(interval, 600 * Double(1 << min(max(0, failures - 1), 3)))
+    qa_update_delay(-1, UInt32(clamping: max(1, failures)))
   }
 }
 
@@ -182,17 +179,15 @@ final class Updates {
         }
         return
       }
-      let skipped = defaults.integer(forKey: Self.skippedKey) == release.build
-      if !skipped { availableVersion = release.version }
-      if manual {
+      let advice = qa_update_offer(
+        Int64(release.build), Int64(defaults.integer(forKey: Self.skippedKey)),
+        Int64(defaults.integer(forKey: Self.laterKey)),
+        (defaults.object(forKey: Self.untilKey) as? Date)?.timeIntervalSinceNow ?? -1,
+        automatic ? 1 : 0, manual ? 1 : 0)
+      if advice.badge != 0 { availableVersion = release.version }
+      if advice.immediate != 0 {
         showOffer(release)
-      } else if automatic && !skipped {
-        if defaults.integer(forKey: Self.laterKey) == release.build,
-          let until = defaults.object(forKey: Self.untilKey) as? Date,
-          (0...UpdateSchedule.reminder).contains(until.timeIntervalSinceNow)
-        {
-          return
-        }
+      } else if advice.when_idle != 0 {
         pending = release
         presentWhenReady()
       }

@@ -1,4 +1,5 @@
 import AppKit
+import Bridge
 
 /// Apply the product scope before observing any app. Opening an existing
 /// installation must never expand the set of apps that it observes.
@@ -48,7 +49,8 @@ enum PickerScope: String {
 
   func menu(target: AnyObject, action: Selector, individualBrowsers: Bool) -> NSPopUpButton {
     let menu = NSPopUpButton(frame: .zero, pullsDown: false)
-    let choices: [Self] = individualBrowsers
+    let choices: [Self] =
+      individualBrowsers
       ? [.allApps, .browsers, .safariOnly, .chromeOnly, .off]
       : [.allApps, .browsers, .off]
     for choice in choices {
@@ -156,12 +158,13 @@ enum PickerHost: Int, CaseIterable {
 /// Timing is relative to the first geometry read of this exact open panel.
 /// A focus transition often precedes the remote panel becoming queryable.
 enum PickerTiming {
-  static let fallback: TimeInterval = 0.38
-  static let retries: [TimeInterval] = [0.045, 0.09, 0.16]
+  private static let timing = qa_picker_timing()
+  static let fallback = timing.fallback
+  static let retries: [TimeInterval] = [timing.first, timing.second, timing.third]
 
   // A focused list can still belong to a directory picker whose confirmation
   // button is about to become enabled. Never shorten this for list focus.
   static func deadline(_ host: PickerHost, observedAt: TimeInterval) -> TimeInterval {
-    observedAt + (host == .safari ? 0.320 : 0)
+    observedAt + (host == .safari ? timing.settle : 0)
   }
 }
