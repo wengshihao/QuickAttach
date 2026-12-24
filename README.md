@@ -47,7 +47,7 @@ Press <kbd>⌘D</kbd> in Suggested Files to compare the PDFs side by side. Quick
 
 ## Get started
 
-[**Download for macOS**](https://github.com/wengshihao/QuickAttach/releases/download/v0.11.0/QuickAttach-0.11.0-arm64.dmg) · Apple silicon · macOS 14+ · [Installation guide](docs/guide.md#setup)
+[**Download for macOS**](https://github.com/wengshihao/QuickAttach/releases/download/v0.12.0/QuickAttach-0.12.0-arm64.dmg) · Apple silicon · macOS 14+ · [Installation guide](docs/guide.md#setup)
 
 > [!IMPORTANT]
 > **Apple can’t verify QuickAttach on first launch?** Click **Done**, then go to **System Settings → Privacy & Security → Security**. Find QuickAttach and click **Open Anyway**. Some versions show **Open** first.
@@ -56,11 +56,11 @@ Press <kbd>⌘D</kbd> in Suggested Files to compare the PDFs side by side. Quick
 2. Press <kbd>⌥⇧A</kbd> in any app and drag a file into a chat or website.
 3. [Allow automatic suggestions](docs/guide.md#automatic-suggestions). New installations show suggestions in Finder and system file dialogs across apps by default.
 
-### Upgrading to v0.11.0
+### [What's new in v0.12.0](https://github.com/wengshihao/QuickAttach/releases/tag/v0.12.0)
 
-On v0.10.0, choose **Update & Restart**. QuickAttach keeps your previous scope. To include Finder and other apps, choose **Settings → General → Automatic suggestions → All Apps**.
+Suggestions appear faster in large folders, saved edits show up sooner, and long lists scroll more smoothly. Future update prompts give you a quick look at what's changed.
 
-**macOS may ask for permission once more on this upgrade.** QuickAttach now uses a stable signing identity. If suggestions stay paused even with the switch on, [remove the old entry and add the updated app](docs/guide.md#restoring-access-after-an-update).
+Already on v0.10.0 or later? Right-click the paper clip in the menu bar, check for updates, and choose **Update & Restart**. Your settings stay in place. [Update guide](docs/guide.md#updates)
 
 Windows support is planned.
 

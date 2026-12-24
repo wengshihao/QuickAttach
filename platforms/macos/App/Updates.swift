@@ -231,8 +231,9 @@ final class Updates {
     let size = ByteCountFormatter.string(fromByteCount: Int64(release.size), countStyle: .file)
     display().show(
       L("QuickAttach %@ is available", release.version),
-      L("Version %@ → %@ · %@", version, release.version, size) + "\n"
-        + L("QuickAttach will restart. macOS may ask you to grant access again."),
+      release.highlights?.text(for: Bundle.main.preferredLocalizations.first)
+        ?? L("QuickAttach will restart. macOS may ask you to grant access again."),
+      versionInfo: L("Version %@ → %@ · %@", version, release.version, size),
       action: L("Update & Restart"), cancel: L("Later"), canSkip: true, manual: false)
   }
 
@@ -333,12 +334,17 @@ final class Updates {
     }
   }
   #if QA_PREVIEW
-    func checkInterface() {
+    func checkInterface(language: String) {
       let current = UpdateRelease.components(version)!
+      let notes = try! JSONDecoder().decode(
+        UpdateRelease.Highlights.self,
+        from: Data(contentsOf: URL(fileURLWithPath: "docs/releases/\(version).json")))
+      precondition(notes.isValid)
       let fake = UpdateRelease(
         bundle: UpdateRelease.identifier, version: "\(current[0]).\(current[1] + 1).0",
         build: build + 1,
-        minimumOS: "14.0", size: 1_540_000, sha256: Data())
+        minimumOS: "14.0", size: 1_540_000, sha256: Data(),
+        highlights: notes)
       let now = Date()
       precondition(UpdateSchedule.delay(last: nil, now: now) == 45)
       precondition(UpdateSchedule.delay(last: now, now: now) == 3600)
@@ -353,6 +359,8 @@ final class Updates {
       presentWhenReady()
       precondition(pending == nil && panel != nil)
       let view = panel!.window.contentView!
+      let expected = language == "zh-Hans" ? notes.zhHans : notes.en
+      precondition(view.subviews.contains { ($0 as? NSTextField)?.stringValue == expected })
       capture(view, "update")
       panel?.dismiss?()
       checked(.success(fake))

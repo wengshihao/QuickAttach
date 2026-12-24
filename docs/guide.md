@@ -8,7 +8,7 @@ Open the DMG, drag QuickAttach to Applications, then double-click it in Applicat
 
 ### First launch
 
-**If macOS says Apple can’t verify whether QuickAttach contains malware, click Done.** Apple hasn’t notarized v0.11.0, so macOS may block the first launch.
+**If macOS says Apple can’t verify whether QuickAttach contains malware, click Done.** Apple hasn’t notarized v0.12.0, so macOS may block the first launch.
 
 1. Open the Apple menu → **System Settings → Privacy & Security**. Scroll down to **Security**.
 2. Find the message about **QuickAttach** and click **Open Anyway**. If you see **Open** first, click it, then choose **Open Anyway**. Authenticate and confirm when prompted.
@@ -23,10 +23,10 @@ Open the DMG, drag QuickAttach to Applications, then double-click it in Applicat
 If the DMG is in Downloads, run this in Terminal.
 
 ```sh
-shasum -a 256 ~/Downloads/QuickAttach-0.11.0-arm64.dmg
+shasum -a 256 ~/Downloads/QuickAttach-0.12.0-arm64.dmg
 ```
 
-Compare the entire hash with the entry for the same DMG in the [checksum file](https://github.com/wengshihao/QuickAttach/releases/download/v0.11.0/QuickAttach-0.11.0-SHA256SUMS.txt). A match only confirms that the file matches the published build.
+Compare the entire hash with the entry for the same DMG in the [checksum file](https://github.com/wengshihao/QuickAttach/releases/download/v0.12.0/QuickAttach-0.12.0-SHA256SUMS.txt). A match only confirms that the file matches the published build.
 
 </details>
 
@@ -84,9 +84,9 @@ Right-click a file or open **…** in Suggested Files to see available actions. 
 
 ## Updates
 
-**Upgrading from v0.9.0?** Quit QuickAttach, [download v0.11.0](https://github.com/wengshihao/QuickAttach/releases/download/v0.11.0/QuickAttach-0.11.0-arm64.dmg) and replace the old copy in Applications. Folders with no saved Subfolders setting now include nested files by default. Any explicit opt-out is preserved.
+**Upgrading from v0.9.0?** Quit QuickAttach, [download v0.12.0](https://github.com/wengshihao/QuickAttach/releases/download/v0.12.0/QuickAttach-0.12.0-arm64.dmg) and replace the old copy in Applications. Folders with no saved Subfolders setting now include nested files by default. Any explicit opt-out is preserved.
 
-QuickAttach checks for updates automatically. When a release is available, a prompt appears after you finish selecting or dragging files. Choose **Update & Restart** to download the update. QuickAttach verifies the download, installs it, and reopens.
+QuickAttach checks for updates automatically and waits until you finish selecting or dragging files to show a prompt. Starting with v0.12.0, the prompt includes a short summary of what’s new. Choose **Update & Restart** to download the update. QuickAttach verifies the download, installs it, and reopens.
 
 **Later** pauses reminders for that version for 24 hours. **Skip Version** silences that release only. Right-click the paper clip to check manually, including for skipped versions. You can turn off **Automatically check for updates** in Settings.
 
@@ -122,4 +122,4 @@ The debug app runs separately and requires no release certificate.
 
 The bootstrap script installs the pinned Rust toolchain via rustup if needed. Swift and AppKit provide the interface. Rust ranks candidates and groups similar files.
 
-[Release notes](https://github.com/wengshihao/QuickAttach/releases/tag/v0.11.0) · [License](../LICENSE) · [Third-party notices](../THIRD-PARTY-NOTICES.txt)
+[Release notes](https://github.com/wengshihao/QuickAttach/releases/tag/v0.12.0) · [License](../LICENSE) · [Third-party notices](../THIRD-PARTY-NOTICES.txt)

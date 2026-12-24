@@ -8,7 +8,7 @@
 
 ### 首次打开
 
-**看到「未打开“QuickAttach”」，提示 Apple 无法验证它是否包含恶意软件？** 先点「完成」。v0.11.0 未经 Apple 公证，macOS 可能会拦截首次启动。
+**看到「未打开“QuickAttach”」，提示 Apple 无法验证它是否包含恶意软件？** 先点「完成」。v0.12.0 未经 Apple 公证，macOS 可能会拦截首次启动。
 
 1. 打开苹果菜单 →「系统设置」→「隐私与安全」（部分版本称「隐私与安全性」），向下滚动到「安全性」。
 2. 找到 **QuickAttach** 的拦截提示，点「仍要打开」。如果先看到「打开」，点它后再选「仍要打开」。按系统提示验证身份并确认打开。
@@ -23,10 +23,10 @@
 如果 DMG 保存在「下载」文件夹，在「终端」运行
 
 ```sh
-shasum -a 256 ~/Downloads/QuickAttach-0.11.0-arm64.dmg
+shasum -a 256 ~/Downloads/QuickAttach-0.12.0-arm64.dmg
 ```
 
-将输出的整串数字和字母与[校验文件](https://github.com/wengshihao/QuickAttach/releases/download/v0.11.0/QuickAttach-0.11.0-SHA256SUMS.txt)中同名 DMG 的值逐位比对。校验只能确认文件与发布版本一致。
+将输出的整串数字和字母与[校验文件](https://github.com/wengshihao/QuickAttach/releases/download/v0.12.0/QuickAttach-0.12.0-SHA256SUMS.txt)中同名 DMG 的值逐位比对。校验只能确认文件与发布版本一致。
 
 </details>
 
@@ -84,9 +84,9 @@ shasum -a 256 ~/Downloads/QuickAttach-0.11.0-arm64.dmg
 
 ## 更新
 
-**从 v0.9.0 升级**　退出旧版，[下载 v0.11.0](https://github.com/wengshihao/QuickAttach/releases/download/v0.11.0/QuickAttach-0.11.0-arm64.dmg) 并拖到「应用程序」替换旧版。没有保存过子文件夹选项的旧来源会默认包含子文件夹。你主动关闭过的选项会保持关闭。
+**从 v0.9.0 升级**　退出旧版，[下载 v0.12.0](https://github.com/wengshihao/QuickAttach/releases/download/v0.12.0/QuickAttach-0.12.0-arm64.dmg) 并拖到「应用程序」替换旧版。没有保存过子文件夹选项的旧来源会默认包含子文件夹。你主动关闭过的选项会保持关闭。
 
-QuickAttach 默认自动检查更新。发现新版本会主动弹窗，选文件或拖放时会等你完成操作。点「更新并重启」才会下载，校验通过后自动安装并重新打开。
+QuickAttach 默认自动检查更新，等你选完或拖完文件再弹出提醒。从 v0.12.0 起，提醒会用一两句话介绍新版改进。点「更新并重启」才会下载，校验通过后自动安装并重新打开。
 
 「稍后」让同一版本在 24 小时内不再提醒。「跳过此版本」只跳过这一版。右击菜单栏的回形针可以随时手动检查，包括已跳过的版本。可在设置里关闭「自动检查更新」。
 
@@ -120,4 +120,4 @@ open "dist/QuickAttach Debug.app"
 
 调试版与日用版相互独立，不需要发布者的证书。准备脚本会按需通过 rustup 安装指定的 Rust 工具链。Swift 和 AppKit 负责界面，Rust 负责候选排序和相似文件分组。
 
-[版本说明](https://github.com/wengshihao/QuickAttach/releases/tag/v0.11.0) · [数据与权限](privacy.md) · [开发与复验](development.zh-CN.md) · [许可](../LICENSE) · [第三方许可](../THIRD-PARTY-NOTICES.txt)
+[版本说明](https://github.com/wengshihao/QuickAttach/releases/tag/v0.12.0) · [数据与权限](privacy.md) · [开发与复验](development.zh-CN.md) · [许可](../LICENSE) · [第三方许可](../THIRD-PARTY-NOTICES.txt)

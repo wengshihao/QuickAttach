@@ -47,7 +47,7 @@
 
 ## 开始使用
 
-[**下载 macOS 版**](https://github.com/wengshihao/QuickAttach/releases/download/v0.11.0/QuickAttach-0.11.0-arm64.dmg) · Apple 芯片 · macOS 14 及以上 · [安装指南](docs/guide.zh-CN.md#安装)
+[**下载 macOS 版**](https://github.com/wengshihao/QuickAttach/releases/download/v0.12.0/QuickAttach-0.12.0-arm64.dmg) · Apple 芯片 · macOS 14 及以上 · [安装指南](docs/guide.zh-CN.md#安装)
 
 > [!IMPORTANT]
 > **首次打开时提示「Apple 无法验证 QuickAttach」？** 点「完成」，然后前往「系统设置 → 隐私与安全 → 安全性」，找到 QuickAttach，点「仍要打开」。部分系统需先点「打开」。
@@ -56,11 +56,11 @@
 2. 在任何应用里按 <kbd>⌥⇧A</kbd>，把文件拖进聊天窗口或网页。
 3. 按[引导](docs/guide.zh-CN.md#自动推荐)开启自动推荐。新安装默认在访达和各个 App 的系统文件框旁显示推荐。
 
-### 升级到 v0.11.0
+### [v0.12.0 新变化](https://github.com/wengshihao/QuickAttach/releases/tag/v0.12.0)
 
-v0.10.0 用户可在应用内点「更新并重启」。升级会保留原来的推荐范围。想在访达和其他 App 里使用，请到「设置 → 通用 → 自动推荐」选择「所有 App」。
+大文件夹里也能更快看到推荐。刚保存的文件更快出现在列表里，往下翻也更流畅。今后的更新提醒会用一两句话告诉你这一版改进了什么。
 
-**这次升级可能需要重新授权一次。** QuickAttach 从这个版本起使用固定签名。若系统开关已开但仍提示「已暂停」，请[移除旧条目，重新添加新版 QuickAttach](docs/guide.zh-CN.md#升级后重新授权)。
+已安装 v0.10.0 或更新版本？右击菜单栏的回形针，检查更新，再点「更新并重启」。原有设置会保留。[升级与授权说明](docs/guide.zh-CN.md#更新)
 
 Windows 版已列入计划。
 

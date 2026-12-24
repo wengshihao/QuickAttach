@@ -50,14 +50,34 @@ func requireFailure(_ work: () throws -> Void) {
     print("PASS ad hoc signature rejected by the app certificate check")
     try run("/usr/bin/ditto", ["-c", "-k", "--keepParent", "new/QuickAttach.app", "fixture.zip"])
     let bytes = try Data(contentsOf: zip)
-    let release = UpdateRelease(
+    var release = UpdateRelease(
       bundle: UpdateRelease.identifier, version: "0.10.0", build: 10,
       minimumOS: "14.0", size: bytes.count, sha256: Data(SHA256.hash(data: bytes)))
     let encoder = JSONEncoder()
+    let legacy = try encoder.encode(release)
+    let oldFeed = try encoder.encode(
+      UpdateRelease.Envelope(payload: legacy, signature: key.signature(for: legacy).derRepresentation))
+    precondition(try! UpdateRelease.verify(oldFeed, key: pub).highlights == nil)
+    let notes = UpdateRelease.Highlights(en: "Find files faster.", zhHans: "更快找到文件。")
+    precondition(!UpdateRelease.Highlights(en: "", zhHans: notes.zhHans).isValid)
+    precondition(!UpdateRelease.Highlights(en: "Two\nlines", zhHans: notes.zhHans).isValid)
+    precondition(!UpdateRelease.Highlights(en: notes.en, zhHans: String(repeating: "字", count: 46)).isValid)
+    release.highlights = notes
     let payload = try encoder.encode(release)
     let signature = try key.signature(for: payload).derRepresentation
     let feed = try encoder.encode(UpdateRelease.Envelope(payload: payload, signature: signature))
     let checked = try UpdateRelease.verify(feed, key: pub)
+    precondition(checked.highlights?.text(for: "zh-Hans") == notes.zhHans)
+    precondition(checked.highlights?.text(for: "en") == notes.en)
+    precondition(checked.highlights?.text(for: nil) == notes.en)
+    requireFailure {
+      var edited = checked
+      edited.highlights = .init(en: "Changed", zhHans: notes.zhHans)
+      let tampered = try encoder.encode(
+        UpdateRelease.Envelope(payload: encoder.encode(edited), signature: signature))
+      _ = try UpdateRelease.verify(tampered, key: pub)
+    }
+    print("PASS signed bilingual highlights, tamper detection and legacy feed")
     precondition(try! checked.newer(than: "0.9.9", build: 9))
     precondition(try! !checked.newer(than: "0.10.0", build: 10))
     precondition(try! !checked.newer(than: "1.0.0", build: 8))

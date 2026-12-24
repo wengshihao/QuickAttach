@@ -9,6 +9,7 @@ final class UpdatePanel: NSObject {
   private let view = Glass()
   private let heading = label("", 17, .semibold)
   private let detail = label("", 13, .regular, .secondaryLabelColor)
+  private let metadata = label("", 12, .regular, .secondaryLabelColor)
   private let icon = NSImageView()
   private let meter = NSProgressIndicator()
   private let percent = label("", 12, .medium, .secondaryLabelColor)
@@ -50,7 +51,8 @@ final class UpdatePanel: NSObject {
     view.place(heading, 61, 26, 332, 22)
     detail.maximumNumberOfLines = 3
     detail.lineBreakMode = .byWordWrapping
-    view.place(detail, 24, 68, 366, 59)
+    view.place(detail, 24, 66, 366, 56)
+    view.place(metadata, 24, 124, 366, 19)
     meter.style = .bar
     meter.maxValue = 100
     view.place(meter, 26, 125, 310, 16)
@@ -80,12 +82,16 @@ final class UpdatePanel: NSObject {
 
   func show(
     _ title: String, _ text: String, symbol: String = "arrow.down.circle",
+    versionInfo: String? = nil,
     action: String? = nil, cancel: String? = nil, canSkip: Bool = false,
     progress: Bool = false, manual: Bool = true
   ) {
     releases = nil
     heading.stringValue = title
     detail.stringValue = text
+    detail.textColor = versionInfo == nil ? .secondaryLabelColor : .labelColor
+    metadata.stringValue = versionInfo ?? ""
+    metadata.isHidden = versionInfo == nil
     icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     icon.contentTintColor = symbol == "exclamationmark.triangle" ? .systemOrange : .systemTeal
     skipButton.isHidden = !canSkip
@@ -110,6 +116,10 @@ final class UpdatePanel: NSObject {
         window.orderFrontRegardless()
       }
     #else
+      if !metadata.isHidden {
+        precondition(meter.isHidden && !metadata.frame.intersects(detail.frame))
+        precondition(metadata.fittingSize.width <= metadata.frame.width)
+      }
       if !primary.isHidden && !dismissButton.isHidden {
         precondition(!primary.frame.intersects(dismissButton.frame))
         precondition(skipButton.isHidden || !skipButton.frame.intersects(dismissButton.frame))

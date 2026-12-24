@@ -23,12 +23,38 @@ struct UpdateRelease: Codable {
   let minimumOS: String
   let size: Int
   let sha256: Data
+  // Older manifests have no highlights. Older clients ignore this signed field.
+  var highlights: Highlights?
   var filename: String { "QuickAttach-\(version)-arm64.zip" }
   var archive: URL { URL(string: Self.repo + "/download/v\(version)/" + filename)! }
 
   struct Envelope: Codable {
     let payload: Data
     let signature: Data
+  }
+
+  struct Highlights: Codable, Equatable {
+    let en: String
+    let zhHans: String
+
+    enum CodingKeys: String, CodingKey {
+      case en
+      case zhHans = "zh-Hans"
+    }
+
+    var isValid: Bool {
+      func fits(_ text: String, limit: Int) -> Bool {
+        (1...limit).contains(text.count)
+          && text == text.trimmingCharacters(in: .whitespacesAndNewlines)
+          && text.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
+      }
+      return fits(en, limit: 110) && fits(zhHans, limit: 45)
+    }
+
+    func text(for language: String?) -> String? {
+      guard isValid else { return nil }
+      return language?.hasPrefix("zh") == true ? zhHans : en
+    }
   }
 
   static func components(_ version: String, count: ClosedRange<Int> = 3...3) -> [Int]? {

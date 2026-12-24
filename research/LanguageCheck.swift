@@ -380,7 +380,7 @@ func runBench(_ app: App) {
   precondition(settingsButtons.contains { $0.title == L("Automatically check for updates") })
   precondition(settingsButtons.contains { $0.title == L("Suggested Files") })
   capture(app.settings.contentView!, "settings")
-  app.updates.checkInterface()
+  app.updates.checkInterface(language: lang)
   let names =
     zh
     ? ["提案.pdf", "提案.pdf", "首页设计.png", "项目预算.xlsx", "会议纪要.docx"]

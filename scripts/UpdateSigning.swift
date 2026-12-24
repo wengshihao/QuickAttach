@@ -76,11 +76,17 @@ struct Signing {
       let os = info["LSMinimumSystemVersion"] as? String,
       info["CFBundleIdentifier"] as? String == UpdateRelease.identifier
     else { fail("Missing update metadata.") }
+    let path = "docs/releases/\(version).json"
+    guard let notes = FileManager.default.contents(atPath: path),
+      let highlights = try? JSONDecoder().decode(UpdateRelease.Highlights.self, from: notes),
+      highlights.isValid
+    else { fail("Add single-line update highlights to \(path) in en (1–110) and zh-Hans (1–45).") }
     let archive = URL(fileURLWithPath: args[1])
     let data = try Data(contentsOf: archive, options: .mappedIfSafe)
     let release = UpdateRelease(
       bundle: UpdateRelease.identifier, version: version,
-      build: build, minimumOS: os, size: data.count, sha256: Data(SHA256.hash(data: data)))
+      build: build, minimumOS: os, size: data.count, sha256: Data(SHA256.hash(data: data)),
+      highlights: highlights)
     guard release.filename == archive.lastPathComponent else { fail("Unexpected archive name.") }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
@@ -92,7 +98,9 @@ struct Signing {
     else { fail("Keychain signing failed.") }
     let envelope = try encoder.encode(
       UpdateRelease.Envelope(payload: payload, signature: signature))
-    try UpdateRelease.verify(envelope, key: bytes).validate(data)
+    let verified = try UpdateRelease.verify(envelope, key: bytes)
+    guard verified.highlights == highlights else { fail("Signed update highlights differ.") }
+    try verified.validate(data)
     try envelope.write(to: URL(fileURLWithPath: args[2]), options: .atomic)
     print("Signed and verified QuickAttach \(version) (\(build))")
   }
