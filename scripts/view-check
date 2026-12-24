@@ -1,0 +1,24 @@
+#!/bin/bash
+# Build an isolated native test app. Never change system permissions here.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dir="$PWD/.local/viewlab"
+app="$dir/QuickAttach View Check.app"
+case "${1:---build}" in
+  --build|--built)
+    if [[ ${1:-} != --built ]]; then scripts/build --tools >&2; fi
+    mkdir -p "$app/Contents/MacOS"
+    sed -e '/CFBundleIconFile/d' -e 's/QuickAttach/QuickAttach View Check/g' -e 's/app.quickattach.local/app.quickattach.viewcheck/g' -e 's/<true\/>/<false\/>/g' platforms/macos/Info.plist > "$app/Contents/Info.plist"
+    swiftc -D QA_VIEW_CHECK -I platforms/macos/Bridge -I .build/release -L target/release -lquick_bridge .build/release/Shared.o platforms/macos/App/*.swift research/PickerViewCheck.swift -o "$app/Contents/MacOS/QuickAttach View Check"
+    codesign --force --options runtime --sign - "$app"
+    ;;
+  IconView|ColumnView|ListView)
+    log="$dir/$1.log"
+    : > "$log"
+    open -W --stdout "$log" --stderr "$dir/$1.err" "$app" --args "$1"
+    cat "$log"
+    grep -q "^$1 nested verified NSOpenPanelURL true view preserved true" "$log"
+    grep -q "^$1 replace verified NSOpenPanelURL true view preserved true" "$log"
+    ;;
+  *) echo "Usage: scripts/view-check [--build|--built|IconView|ColumnView|ListView]" >&2; exit 2 ;;
+esac

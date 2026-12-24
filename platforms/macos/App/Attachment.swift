@@ -2,30 +2,9 @@ import AppKit
 import ApplicationServices
 import Shared
 
-// All coordinates returned by AX are top-left relative to the primary screen.
-enum Placement {
-  static func side(of ax: CGRect, primaryHeight: CGFloat, visible: [CGRect], size: CGSize)
-    -> CGRect?
-  {
-    let frame = CGRect(x: ax.minX, y: primaryHeight - ax.maxY, width: ax.width, height: ax.height)
-    guard frame.width >= 300, frame.height >= 150,
-      let screen = visible.first(where: { $0.contains(frame) })
-    else { return nil }
-    let y = min(screen.maxY - size.height, max(screen.minY, frame.maxY - size.height))
-    let x = min(screen.maxX - size.width, max(screen.minX, frame.midX - size.width / 2))
-    let origins = [
-      CGPoint(x: frame.maxX + 10, y: y), CGPoint(x: frame.minX - size.width - 10, y: y),
-      CGPoint(x: x, y: frame.minY - size.height - 10), CGPoint(x: x, y: frame.maxY + 10),
-    ]
-    return origins.map { CGRect(origin: $0, size: size) }.first {
-      screen.contains($0) && !$0.intersects(frame)
-    }
-  }
-}
-
 // Allowlisted native file sheets. Never invoke the host's default button, paste
 // from the clipboard or inspect the web document.
-private enum AX {
+enum AX {
   typealias Element = AXUIElement
   static func value(_ e: Element, _ attr: String) -> CFTypeRef? {
     var v: CFTypeRef?
@@ -98,9 +77,10 @@ private enum AX {
       for child in many(node) {
         let kind = role(child)
         switch kind {
-        case "AXGroup", "AXSplitGroup", "AXScrollArea", "AXUnknown", "AXBrowser":
+        case "AXGroup", "AXSplitGroup", "AXScrollArea", "AXUnknown":
           if queue.count < 70 { queue.append(child) }
-        case "AXButton", "AXPopUpButton", "AXOutline", "AXTable", "AXList", "AXStaticText":
+        case "AXButton", "AXPopUpButton", "AXOutline", "AXTable", "AXList", "AXGrid", "AXBrowser",
+          "AXStaticText":
           out.append((child, kind))
         default: break
         }
@@ -110,43 +90,69 @@ private enum AX {
   }
 }
 
-private struct UploadTarget {
+struct UploadTarget {
   let host: PickerHost
   let observedAt: TimeInterval
-  let pid: pid_t, sheet: AXUIElement, ok: AXUIElement, lists: [AXUIElement], bounds: CGRect
+  let pid: pid_t, sheet: AXUIElement, ok: AXUIElement, pane: PickerPane?, bounds: CGRect
+  var actionButtons: [CGRect] = []
   func eligible(attached: Bool) -> Bool {
     let enabled = AX.value(ok, "AXEnabled") as? Bool
     return PickerHost.canAttach(
       confirmEnabled: enabled, alreadyAttached: attached,
-      hasSingleSelection: attached && enabled == true && lists.count == 1
-        && AX.many(lists[0], "AXSelectedRows", 2).count == 1)
+      hasSingleSelection: attached && enabled == true && pane?.selection?.count == 1)
   }
   func same(_ other: UploadTarget) -> Bool {
     host == other.host && pid == other.pid && CFEqual(sheet, other.sheet)
   }
 }
-private enum Selection: String {
-  case verified = "Selected. Check the file before confirming."
-  case stale = "File changed. Choose again."
-  case unsupported = "Check the selection in the dialog."
-  case absent = "Check the folder or allowed file type."
-  case view = "Switch the dialog to List View and retry."
-  case navigation = "Use the file dialog to continue."
+enum Selection: String, CaseIterable {
+  case verified = "Confirm in the dialog"
+  case stale = "File changed. Reselect."
+  case unsupported = "Check the selected file"
+  case absent = "Check folder or file type"
+  case view = "Try selecting again"
+  case navigation = "Choose in the dialog"
+}
+
+// One header slot for the next step, even when the user scrolls during navigation.
+enum PickerNotice: Equatable {
+  case changed, checking, opening
+  case folder(Int, Int)
+  case goTo, confirmFolder
+  case result(Selection)
+
+  var text: String {
+    switch self {
+    case .changed: return L("Move away to refresh")
+    case .checking: return L("Checking file…")
+    case .opening: return L("Opening folder…")
+    case .folder(let i, let n): return L("Folder %ld of %ld…", i, n)
+    case .goTo: return L("Press ⇧⌘G")
+    case .confirmFolder: return L("Confirm the folder")
+    case .result(let outcome): return L(outcome.rawValue)
+    }
+  }
+
+  var style: (symbol: String, tint: NSColor, row: FileFace.State) {
+    switch self {
+    case .changed: return ("arrow.clockwise", .controlAccentColor, .idle)
+    case .goTo: return ("keyboard", .controlAccentColor, .working)
+    case .confirmFolder, .opening, .folder: return ("folder", .controlAccentColor, .working)
+    case .checking: return ("magnifyingglass", .controlAccentColor, .working)
+    case .result(.verified): return ("checkmark.circle.fill", .systemGreen, .verified)
+    case .result: return ("exclamationmark.triangle.fill", .systemOrange, .warning)
+    }
+  }
 }
 private struct Match {
-  let list: AXUIElement, row: AXUIElement
+  let pane: PickerPane, row: AXUIElement
   func matches(_ f: File) -> Bool {
     guard let u = AX.rowURL(row) else { return false }
     return PickerRules.matches(u, file: f)
   }
-  func verified(_ f: File) -> Bool {
-    let rows = AX.many(list, "AXSelectedRows", 2)
-    guard rows.count == 1, CFEqual(rows[0], row), matches(f), f.valid() else { return false }
-    return (AX.value(row, "AXSelected") as? Bool) == true
-  }
 }
 
-private final class Probe {
+final class Probe {
   var app: AXUIElement?
   var pid: pid_t = 0
   var diagnostics = false
@@ -160,13 +166,21 @@ private final class Probe {
       fflush(stdout)
     }
   }
-  func target(_ browser: pid_t) -> UploadTarget? {
+  func target(_ browser: pid_t, forDisplay: Bool = false) -> UploadTarget? {
     transitioning = false
     guard AXIsProcessTrusted(),
       let front = NSWorkspace.shared.frontmostApplication,
-      front.processIdentifier == browser,
-      let host = PickerHost(bundle: front.bundleIdentifier, app: front.bundleURL?.lastPathComponent)
+      front.processIdentifier == browser
     else { return nil }
+    #if QA_VIEW_CHECK
+      guard browser == getpid() else { return nil }
+      let host = PickerHost.chrome
+    #else
+      guard
+        let host = PickerHost(
+          bundle: front.bundleIdentifier, app: front.bundleURL?.lastPathComponent)
+      else { return nil }
+    #endif
     if pid != browser {
       pid = browser
       app = AXUIElementCreateApplication(pid)
@@ -228,29 +242,26 @@ private final class Probe {
       report("unexpected-purpose")
       return nil
     }
-    let lists = controls.filter {
-      ["AXOutline", "AXTable"].contains($0.role) && AX.id($0.element) == "ListView"
-    }.map(\.element)
-    guard lists.count <= 1 else {
-      report("ambiguous-list")
-      return nil
-    }
+    let pane = PickerPane.locate(controls)
     report(host == .safari ? "upload-sheet" : "chrome-file-sheet")
     return UploadTarget(
-      host: host, observedAt: observedAt, pid: browser, sheet: sheet, ok: ok, lists: lists,
-      bounds: box)
+      host: host, observedAt: observedAt, pid: browser, sheet: sheet, ok: ok, pane: pane,
+      bounds: box, actionButtons: forDisplay ? [ok, cancel].compactMap(AX.rect) : [])
   }
   private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
   private func inFront(_ pid: pid_t) -> Bool {
     AXIsProcessTrusted() && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
   }
 
-  private func hasFocus(_ element: AXUIElement, in sheet: AXUIElement) -> Bool {
-    if let top = AX.one(element, "AXTopLevelUIElement"), CFEqual(top, sheet) { return true }
+  private func hasFocus(_ element: AXUIElement, in target: UploadTarget) -> Bool {
+    if let top = AX.one(element, "AXTopLevelUIElement"), CFEqual(top, target.sheet) { return true }
     var node: AXUIElement? = element
-    for _ in 0..<12 {
+    for _ in 0..<16 {
       guard let current = node else { break }
-      if CFEqual(current, sheet) { return true }
+      if CFEqual(current, target.sheet) { return true }
+      // The remote panel can stop the AX parent chain at its process
+      // boundary. This container was just located within this exact sheet.
+      if let pane = target.pane, CFEqual(current, pane.container) { return true }
       if AX.role(current) == "AXWebArea" { return false }
       node = AX.one(current, "AXParent")
     }
@@ -260,10 +271,24 @@ private final class Probe {
   // This picker is hosted remotely. Address only directory controls belonging
   // to it. A title is useful for navigation but is never proof of a file.
   private func activePicker(_ t: UploadTarget, valid: () -> Bool) -> Bool {
-    guard valid(), let current = target(t.pid), current.same(t), !current.lists.isEmpty,
-      let app, let focus = AX.one(app, "AXFocusedUIElement"),
-      AX.id(focus) != "PathTextField", hasFocus(focus, in: current.sheet)
+    guard valid(), let current = target(t.pid), current.same(t), current.pane != nil, let app
     else { return false }
+    if let focus = AX.one(app, "AXFocusedUIElement") {
+      guard AX.id(focus) != "PathTextField", hasFocus(focus, in: current) else {
+        report("picker-focus-changed")
+        return false
+      }
+    } else {
+      // A remote file view may have no focused child before the first
+      // selection. Require the exact focused panel or its parent's only
+      // direct sheet. Never fall back from an explicitly conflicting focus.
+      guard let window = AX.one(app, "AXFocusedWindow") else { return false }
+      if !CFEqual(window, current.sheet) {
+        var sheets = AX.many(window, "AXSheets", 2)
+        if sheets.isEmpty { sheets = AX.many(window).filter { AX.role($0) == "AXSheet" } }
+        guard sheets.count == 1, CFEqual(sheets[0], current.sheet) else { return false }
+      }
+    }
     return valid() && inFront(t.pid)
   }
 
@@ -403,9 +428,8 @@ private final class Probe {
     return nil
   }
 
-  // Native list view exposes a distinct "Open Finder item" action on the
-  // name cell. It is also available on files. Keep the only call here and
-  // bind it to a verified immediate ancestor, never to a candidate row.
+  // A name cell or icon can advertise an open action for files as well as
+  // folders. Only use it on the exact next directory in the verified route.
   private func directoryAction(_ element: AXUIElement) -> String? {
     let names = AX.actions(element)
     let descriptions: Set<String> = [
@@ -450,9 +474,8 @@ private final class Probe {
     while valid() && now < deadline && inFront(t.pid) {
       if let current = target(t.pid) {
         guard current.same(t) else { return false }
-        if let list = current.lists.first {
-          var rows = AX.many(list, "AXRows", 4)
-          if rows.isEmpty { rows = AX.many(list, "AXVisibleRows", 4) }
+        if let pane = current.pane {
+          let rows = pane.visibleItems(4)
           if let u = rows.lazy.compactMap(AX.rowURL).first,
             DirectoryRoute.local(u), u.deletingLastPathComponent().path == folder.path,
             route.directoryKey(folder, after: level) == key
@@ -470,7 +493,7 @@ private final class Probe {
   // double click or an absolute screen position to traverse a folder.
   private func descend(
     _ route: DirectoryRoute, from level: Int, file: File,
-    in t: UploadTarget, valid: () -> Bool, progress: (String) -> Void
+    in t: UploadTarget, valid: () -> Bool, progress: (PickerNotice) -> Void
   ) -> Bool {
     guard route.folders.indices.contains(level) else { return false }
     let steps = level..<(route.folders.count - 1)
@@ -496,11 +519,11 @@ private final class Probe {
           report("lost-sheet")
           return false
         }
-        guard current.same(t), let list = current.lists.first else {
+        guard current.same(t), let pane = current.pane else {
           report("lost-sheet")
           return false
         }
-        var rows = AX.many(list, "AXVisibleRows", 80)
+        var rows = pane.visibleItems(80)
         var first = 0
         repeat {
           for row in rows {
@@ -516,14 +539,14 @@ private final class Probe {
               report("focus-changed")
               return false
             }
-            guard hasFocus(element, in: t.sheet) else {
+            guard hasFocus(element, in: current) else {
               report("row-detached")
               return false
             }
             // Navigating back to an ancestor can highlight the child we left.
             // Accept only our exact next row or an empty selection.
-            let selected = AX.many(list, "AXSelectedRows", 2)
-            guard selected.isEmpty || (selected.count == 1 && CFEqual(selected[0], row)),
+            guard let selected = pane.selection,
+              selected.isEmpty || (selected.count == 1 && CFEqual(selected[0], row)),
               let verified = AX.url(element), route.directoryKey(verified, after: i) == key,
               AX.rowURL(row)?.path == child.path, valid(), inFront(t.pid)
             else {
@@ -543,7 +566,7 @@ private final class Probe {
             break
           }
           if moved || first >= 600 || (!rows.isEmpty && !seenParent) { break }
-          rows = AX.many(list, "AXRows", 40, start: first)
+          rows = pane.items(40, start: first)
           first += 40
         } while !rows.isEmpty
         if moved { break }
@@ -554,26 +577,26 @@ private final class Probe {
         report(seenParent ? "folder-not-listed" : "folder-not-reached")
         return false
       }
-      if i - level >= 1 { progress(L("Opening folder %ld of %ld…", i - level + 1, steps.count)) }
+      if i - level >= 1 { progress(.folder(i - level + 1, steps.count)) }
     }
     report("folder-chain")
-    progress(L("Checking file…"))
+    progress(.checking)
     return true
   }
 
   private func navigate(
     _ f: File, in t: UploadTarget, valid: () -> Bool,
-    progress: (String) -> Void
+    progress: (PickerNotice) -> Void
   ) -> Bool {
     guard let folder = PickerRules.directory(f), let route = DirectoryRoute(f),
-      activePicker(t, valid: valid), let list = t.lists.first
+      activePicker(t, valid: valid), let pane = t.pane
     else { return false }
     let location = FolderRoute.forDirectory(f.source.url)
     report(location.rawValue)
     if location == .custom {
       // Descend directly if a verified ancestor is already displayed.
       let parents = Set(
-        AX.many(list, "AXVisibleRows", 24).compactMap {
+        pane.visibleItems(24).compactMap {
           AX.rowURL($0)?.deletingLastPathComponent()
         })
       if parents.count == 1, let parent = parents.first, let level = route.index(of: parent) {
@@ -590,7 +613,7 @@ private final class Probe {
       return descend(route, from: level, file: f, in: t, valid: valid, progress: progress)
     }
     guard activePicker(t, valid: valid), f.valid() else { return false }
-    progress(L("Press ⇧⌘G to fill in the folder path."))
+    progress(.goTo)
     report("waiting-for-go-to")
     return enterDirectory(folder, file: f, from: t, valid: valid, progress: progress)
   }
@@ -642,7 +665,7 @@ private final class Probe {
 
   private func enterDirectory(
     _ folder: String, file: File, from t: UploadTarget,
-    valid: () -> Bool, progress: (String) -> Void
+    valid: () -> Bool, progress: (PickerNotice) -> Void
   ) -> Bool {
     let opened = now + 12
     var nav: (AXUIElement, AXUIElement)?
@@ -704,12 +727,12 @@ private final class Probe {
           PickerRules.exactDirectory(AX.text(input, "AXValue"), folder)
         else { return false }
         if !informed && now - began > 0.45 {
-          progress(L("Confirm the folder to select the file."))
+          progress(.confirmFolder)
           informed = true
         }
       } else if let parent = target(t.pid) {
         guard parent.same(t) else { return false }
-        progress(L("Checking file…"))
+        progress(.checking)
         return true
       }
       Thread.sleep(forTimeInterval: 0.09)
@@ -724,35 +747,34 @@ private final class Probe {
     valid: () -> Bool
   ) -> (Match?, Bool) {
     var here = false
-    for list in t.lists {
-      let visible = AX.many(list, "AXVisibleRows", 80)
+    if let pane = t.pane {
       var start = 0
-      var rows = visible
+      var rows = pane.visibleItems(80)
       repeat {
         for row in rows {
           guard now < end, valid() else { return (nil, here) }
           guard let url = AX.rowURL(row) else { continue }
           if url.deletingLastPathComponent().standardizedFileURL.path == f.source.url.path {
             here = true
-            if PickerRules.matches(url, file: f) { return (Match(list: list, row: row), true) }
+            if PickerRules.matches(url, file: f) { return (Match(pane: pane, row: row), true) }
           }
         }
-        guard start < (extended ? 600 : 0) || (visible.isEmpty && start == 0) else { break }
-        rows = AX.many(list, "AXRows", 40, start: start)
+        guard extended && start < 600 else { break }
+        rows = pane.items(40, start: start)
         start += 40
       } while !rows.isEmpty
     }
     return (nil, here)
   }
 
-  func choose(_ f: File, from t: UploadTarget, valid: () -> Bool, progress: (String) -> Void)
+  func choose(_ f: File, from t: UploadTarget, valid: () -> Bool, progress: (PickerNotice) -> Void)
     -> Selection
   {
     guard valid(), f.valid(), let first = target(t.pid), first.same(t),
       first.eligible(attached: true)
     else { return .stale }
-    guard let list = first.lists.first else { return .view }
-    guard AX.many(list, "AXSelectedRows", 2).count < 2 else { return .unsupported }
+    guard let pane = first.pane else { return .view }
+    guard let selected = pane.selection, selected.count < 2 else { return .unsupported }
     let (direct, here) = find(f, in: first, until: now + 0.7, extended: false, valid: valid)
     var match = direct
     let searchingOtherFolder = direct == nil && !here
@@ -760,7 +782,7 @@ private final class Probe {
       #if QA_PILOT
         return .absent
       #else
-        progress(L("Opening folder…"))
+        progress(.opening)
         guard navigate(f, in: first, valid: valid, progress: progress) else { return .navigation }
       #endif
     }
@@ -787,40 +809,55 @@ private final class Probe {
       }
       Thread.sleep(forTimeInterval: 0.07)
     }
-    guard let hit = match else { return .absent }
-    let setRows = AX.canSet(hit.list, "AXSelectedRows")
-    guard setRows || AX.canSet(hit.row, "AXSelected") else { return .unsupported }
-    guard valid(), let next = target(t.pid), next.same(t),
-      next.lists.contains(where: { CFEqual(hit.list, $0) }),
-      hit.matches(f), f.valid(), valid(), inFront(t.pid)
+    guard var hit = match else { return .absent }
+    if searchingOtherFolder && hit.pane.kind == .icons {
+      // The collection publishes the new URLs before the transition
+      // finishes. Wait for the next layout, then check its identity again.
+      Thread.sleep(forTimeInterval: 0.12)
+    }
+    // Icon tiles can be recreated as soon as the new folder finishes
+    // loading. Reacquire only the exact same file before the single write.
+    guard valid(), let next = target(t.pid), next.same(t), let active = next.pane,
+      active.kind == hit.pane.kind, f.valid(), inFront(t.pid)
     else { return .stale }
-    if AX.value(hit.row, "AXEnabled") as? Bool == false { return .unsupported }
-    guard AX.many(hit.list, "AXSelectedRows", 2).count < 2, valid(), inFront(t.pid) else {
+    if (active.kind == .icons && searchingOtherFolder) || !active.same(hit.pane) || !hit.matches(f)
+    {
+      guard let refreshed = find(f, in: next, until: end, extended: true, valid: valid).0
+      else { return .stale }
+      hit = refreshed
+    }
+    if active.kind == .list && AX.value(hit.row, "AXEnabled") as? Bool == false {
       return .unsupported
     }
-    let r =
-      setRows
-      ? AXUIElementSetAttributeValue(hit.list, "AXSelectedRows" as CFString, [hit.row] as CFArray)
-      : AXUIElementSetAttributeValue(hit.row, "AXSelected" as CFString, kCFBooleanTrue)
-    guard r == .success else { return .unsupported }
+    guard
+      active.select(
+        hit.row,
+        valid: {
+          valid() && hit.matches(f) && f.valid() && self.inFront(t.pid)
+        })
+    else {
+      report("selection-not-writable")
+      return .unsupported
+    }
     for _ in 0..<5 {
       guard valid(), let current = target(t.pid), current.same(t), f.valid() else { return .stale }
-      if AX.enabled(current.ok), current.lists.contains(where: { CFEqual($0, hit.list) }),
-        hit.verified(f)
+      if AX.enabled(current.ok), let pane = current.pane, pane.kind == active.kind,
+        let row = pane.verified(f)
       {
-        if valid(), inFront(t.pid), AX.actions(hit.row).contains("AXScrollToVisible") {
-          _ = AXUIElementPerformAction(hit.row, "AXScrollToVisible" as CFString)
+        if valid(), inFront(t.pid), AX.actions(row).contains("AXScrollToVisible") {
+          _ = AXUIElementPerformAction(row, "AXScrollToVisible" as CFString)
         }
         return .verified
       }
       Thread.sleep(forTimeInterval: 0.06)
     }
+    report("selection-not-verified")
     return .unsupported
   }
 
 }
 
-private final class PartnerSurface: NSView {
+private final class PartnerSurface: PanelSurface {
   override var isFlipped: Bool { true }
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -841,6 +878,326 @@ private final class PartnerSurface: NSView {
 private final class PartnerPanel: NSPanel {
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
+  let host: PickerHost
+  let total: Int
+  var buttons: [SelectButton] { scroll.items.values.compactMap { $0 as? SelectButton } }
+  private(set) var notice: PickerNotice?
+  private weak var marked: SelectButton?
+  private var clearNotice: DispatchWorkItem?
+  private var pendingStep: PickerNotice?
+  private let icon: NSImageView
+  private let heading: NSTextField
+  private static let headerCenter: CGFloat = 21
+  private let actionHint = FileActionHint()
+  private let dismissButton: NSButton
+  private lazy var swapButton = glyph(
+    L("Move suggestions to the other side"), "arrow.left.arrow.right", self, #selector(swapSide))
+  let scroll = FileScrollView()
+  private lazy var back = glyph(L("Previous files"), "chevron.left", self, #selector(previousPage))
+  private lazy var forward = glyph(L("More files"), "chevron.right", self, #selector(nextPage))
+  private var layout: Placement?
+  private var swapped = false
+
+  init(host: PickerHost, count: Int, owner: Attachment, placement: Placement) {
+    self.host = host
+    icon = NSImageView(
+      image: NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)!)
+    icon.contentTintColor = .systemTeal
+    heading = NSTextField(wrappingLabelWithString: "")
+    dismissButton = glyph(L("Dismiss Suggestions"), "xmark", owner, #selector(Attachment.close))
+    total = count
+    super.init(
+      contentRect: placement.frame, styleMask: [.nonactivatingPanel, .borderless],
+      backing: .buffered, defer: false)
+    colorSpace = .sRGB
+    hidesOnDeactivate = false
+    level = .floating
+    hasShadow = true
+    isOpaque = false
+    backgroundColor = .clear
+    collectionBehavior = [.transient, .fullScreenAuxiliary, .moveToActiveSpace]
+    let surface = PartnerSurface()
+    surface.onPointerExit = { [weak owner] in owner?.resumeUpdates() }
+    contentView = surface
+    surface.wantsLayer = true
+    surface.updateColors()
+    surface.layer?.cornerRadius = 16
+    surface.layer?.masksToBounds = true
+    surface.addSubview(icon)
+    surface.addSubview(heading)
+    surface.addSubview(actionHint)
+    surface.addSubview(dismissButton)
+    surface.addSubview(swapButton)
+    surface.addSubview(scroll)
+    surface.addSubview(scroll.rangeLabel)
+    surface.addSubview(back)
+    surface.addSubview(forward)
+    scroll.onScroll = { [weak self] in
+      guard let self else { return }
+      self.back.isEnabled = !self.scroll.atStart
+      self.forward.isEnabled = !self.scroll.atEnd
+    }
+    setAccessibilityLabel(L("QuickAttach · %@ suggestions", host.label))
+    arrange(placement)
+  }
+
+  @objc private func previousPage() {
+    scroll.move(to: ceil(scroll.position) - CGFloat(Placement.visibleCount))
+  }
+  @objc private func nextPage() {
+    scroll.move(to: floor(scroll.position) + CGFloat(Placement.visibleCount))
+  }
+  @objc private func swapSide() {
+    guard let layout, let alternate = layout.alternate else { return }
+    swapped.toggle()
+    setFrame(swapped ? alternate : layout.frame, display: true)
+  }
+
+  var isInteracting: Bool {
+    (isVisible && frame.contains(NSEvent.mouseLocation))
+      || buttons.contains {
+        $0.isHighlighted || $0.trackingMenu || $0.feedback == .verified
+          || $0.isAccessibilityFocused()
+      }
+  }
+
+  // Acknowledge the click immediately. A fast selection can skip several
+  // intermediate steps without flashing a succession of titles.
+  func beginSelection(_ button: SelectButton) {
+    show(nil)
+    marked = button
+    button.feedback = .working
+    pendingStep = .checking
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, let step = self.pendingStep else { return }
+      self.show(step, for: self.marked)
+    }
+    clearNotice = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+  }
+
+  func progress(_ step: PickerNotice) {
+    if pendingStep != nil && step != .goTo && step != .confirmFolder {
+      pendingStep = step
+    } else {
+      show(step, for: marked)
+    }
+  }
+
+  func show(_ next: PickerNotice?, for button: SelectButton? = nil, onClear: (() -> Void)? = nil) {
+    guard next != notice || button !== marked else { return }
+    pendingStep = nil
+    clearNotice?.cancel()
+    clearNotice = nil
+    if marked !== button { marked?.feedback = .idle }
+    marked = button
+    notice = next
+    button?.feedback = next?.style.row ?? .idle
+    updateHeader()
+    guard let next else { return }
+    if isVisible && NSWorkspace.shared.isVoiceOverEnabled {
+      NSAccessibility.post(
+        element: self, notification: .announcementRequested,
+        userInfo: [
+          .announcement: next.text, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+        ])
+    }
+    if case .result(let outcome) = next {
+      let task = DispatchWorkItem { [weak self] in
+        self?.show(nil)
+        onClear?()
+      }
+      clearNotice = task
+      DispatchQueue.main.asyncAfter(
+        deadline: .now() + (outcome == .verified ? 2.2 : 4.5), execute: task)
+    }
+  }
+
+  func reveal() {
+    orderFrontRegardless()
+    if scroll.hasVerticalScroller { scroll.flashScrollers() }
+  }
+
+  #if QA_PREVIEW
+    func checkNotices(_ name: String) {
+      guard let view = contentView, let layout, let button = scroll.items[0] as? SelectButton else {
+        fatalError()
+      }
+      beginSelection(button)
+      progress(.opening)
+      precondition(notice == nil && button.feedback == .working)
+      progress(.goTo)
+      precondition(notice == .goTo && pendingStep == nil)
+      let states: [PickerNotice] =
+        [.changed, .checking, .opening, .folder(12, 24), .goTo, .confirmFolder]
+        + Selection.allCases.map { .result($0) }
+      for state in states {
+        show(state, for: button)
+        precondition(scroll.rangeLabel.isHidden && heading.stringValue == state.text)
+        precondition(heading.frame.minY >= 0 && heading.frame.maxY <= scroll.frame.minY, state.text)
+        precondition(button.feedback == state.style.row)
+        let measured = NSTextField(wrappingLabelWithString: state.text)
+        measured.font = heading.font
+        let size = measured.cell!.cellSize(
+          forBounds: CGRect(x: 0, y: 0, width: heading.frame.width, height: 100))
+        precondition(
+          size.height <= heading.bounds.height + 1, "\(state.text) \(size) \(heading.frame)")
+        if state == .result(.verified) { capture(view, name + "-selected") }
+        if state == .result(.absent) && layout.alternate != nil { capture(view, name + "-warning") }
+        if state == .goTo && !layout.horizontal { capture(view, name + "-goto") }
+      }
+      beginSelection(button)
+      show(.result(.verified), for: button)
+      precondition(pendingStep == nil && button.feedback == .verified)
+      show(nil)
+      precondition(button.feedback == .idle && scroll.rangeLabel.isHidden == !scroll.canScroll)
+    }
+    func checkLayout() {
+      guard let layout, let view = contentView else { fatalError() }
+      precondition(view.bounds.size == layout.frame.size)
+      for item in [icon, heading, scroll.rangeLabel, dismissButton, swapButton, back, forward]
+        as [NSView] where !item.isHidden
+      {
+        precondition(abs(item.frame.midY - Self.headerCenter) < 0.5)
+      }
+      if layout.horizontal { precondition(abs(actionHint.frame.midX - view.bounds.midX) < 0.5) }
+      #if !QA_PILOT
+        if view.bounds.width >= 270 { precondition(heading.stringValue == L("Suggested Files")) }
+      #endif
+      let visible = view.subviews.filter { !$0.isHidden }
+      for (index, child) in visible.enumerated() {
+        precondition(view.bounds.contains(child.frame))
+        precondition(!visible.prefix(index).contains { $0.frame.intersects(child.frame) })
+      }
+      for (index, view) in scroll.items {
+        let button = view as! SelectButton
+        precondition(button.tag == index && button.isEnabled)
+        precondition(scroll.documentView!.bounds.contains(button.frame))
+        precondition(!buttons.contains { $0 !== button && $0.frame.intersects(button.frame) })
+      }
+      if let alternate = layout.alternate {
+        swapSide()
+        precondition(frame == alternate)
+        swapSide()
+        precondition(frame == layout.frame)
+      }
+      if scroll.canScroll {
+        precondition(!scroll.isShowing(total - 1))
+        if layout.horizontal {
+          nextPage()
+          precondition(scroll.isShowing(Placement.visibleCount))
+          previousPage()
+          precondition(scroll.atStart)
+        }
+        scroll.reveal(total - 1)
+        precondition(scroll.isShowing(total - 1) && scroll.items[total - 1] != nil)
+        let counter = scroll.rangeLabel
+        precondition(
+          counter.cell!.cellSize.width <= counter.frame.width,
+          "\(counter.stringValue) \(counter.cell!.cellSize) \(counter.frame)")
+        scroll.move(to: 0)
+      }
+    }
+  #endif
+
+  // Keep the same controls, scroll offset and pinned file identities as the picker moves.
+  func arrange(_ placement: Placement) {
+    guard layout != placement else { return }
+    let previous = layout
+    layout = placement
+    swapped = false
+    if frame != placement.frame { setFrame(placement.frame, display: false) }
+    if previous?.frame.size == placement.frame.size,
+      (previous?.alternate == nil) == (placement.alternate == nil),
+      previous?.horizontal == placement.horizontal
+    {
+      return
+    }
+    let w = placement.frame.width
+    let h = placement.frame.height
+    let horizontal = placement.horizontal
+    let overlay = placement.alternate != nil
+    let midY = Self.headerCenter
+    let footer = placement.hasFooter ? Placement.hintHeight : 0
+    let viewport = horizontal ? 50 : h - Placement.fixedHeight - footer - 6
+    let wasScrollable = scroll.hasVerticalScroller
+    scroll.arrange(
+      frame: CGRect(x: 10, y: 40, width: w - 20, height: viewport), count: total,
+      horizontal: horizontal, rowHeight: 50, gap: 6)
+    swapButton.isHidden = !overlay
+    let closeX = w - 38
+    swapButton.frame = CGRect(x: closeX - 32, y: midY - 14, width: 30, height: 28)
+    dismissButton.frame = CGRect(x: closeX, y: midY - 14, width: 30, height: 28)
+    back.isHidden = !horizontal || !scroll.canScroll
+    forward.isHidden = back.isHidden
+    back.frame = CGRect(x: closeX - 66, y: midY - 14, width: 30, height: 28)
+    forward.frame = CGRect(x: closeX - 33, y: midY - 14, width: 30, height: 28)
+    if placement.hasFooter {
+      actionHint.arrange(
+        in: CGRect(x: 6, y: h - footer - 6, width: w - 12, height: footer), divider: true)
+    } else if horizontal {
+      // The strip already occupies the available height. Use its spare header space.
+      let margin = min(190, (w - 168) / 2)
+      actionHint.arrange(
+        in: CGRect(x: margin, y: midY - 16, width: w - 2 * margin, height: 32), divider: false)
+    }
+    updateHeader()
+    contentView?.needsDisplay = true
+    if isVisible && !wasScrollable && scroll.hasVerticalScroller { scroll.flashScrollers() }
+  }
+  private func updateHeader() {
+    guard let layout else { return }
+    actionHint.isHidden = !layout.hasFooter && (!layout.horizontal || notice != nil)
+    actionHint.alphaValue = notice?.style.row == .working ? 0.45 : 1
+    let right =
+      !back.isHidden
+      ? back.frame.minX : (swapButton.isHidden ? dismissButton.frame.minX : swapButton.frame.minX)
+    let narrow = right < 238
+    // Keep enough space for the last page (96–100 / 100), including cell insets.
+    let rangeWidth: CGFloat = narrow ? 74 : 80
+    let midY = Self.headerCenter
+    scroll.showsRange = notice == nil
+    scroll.rangeLabel.font = .monospacedDigitSystemFont(
+      ofSize: narrow ? 9.5 : 10.5, weight: .medium)
+    scroll.rangeLabel.centerLine(x: right - rangeWidth, y: midY, width: rangeWidth)
+    let end =
+      layout.horizontal && !actionHint.isHidden
+      ? actionHint.frame.minX : (scroll.rangeLabel.isHidden ? right : scroll.rangeLabel.frame.minX)
+    let columns = FileColumns(width: scroll.firstRowWidth)
+    let iconX = scroll.frame.minX + columns.iconCenter
+    let textX = scroll.frame.minX + columns.textStart - 2  // NSTextField cell inset
+    icon.isHidden = notice == nil && end - textX < 100
+    icon.image = NSImage(
+      systemSymbolName: notice?.style.symbol ?? "paperclip", accessibilityDescription: nil)
+    icon.contentTintColor = notice?.style.tint ?? .systemTeal
+    icon.symbolConfiguration = .init(pointSize: 14, weight: .semibold)
+    icon.frame = CGRect(x: iconX - 10, y: midY - 11, width: 20, height: 22)
+    let start: CGFloat = icon.isHidden ? 15 : textX
+    let width = end - start
+    #if QA_PILOT
+      let (title, shortTitle) = (L("Current Folder"), L("Recent"))
+    #else
+      let (title, shortTitle) = (L("Suggested Files"), L("Picks"))
+    #endif
+    heading.stringValue = notice?.text ?? title
+    heading.maximumNumberOfLines = notice == nil ? 1 : 0
+    heading.lineBreakMode = notice == nil ? .byTruncatingTail : .byWordWrapping
+    heading.font = .systemFont(ofSize: notice == nil ? 14 : 13, weight: .semibold)
+    if heading.intrinsicContentSize.width + 4 > width {
+      if notice == nil {
+        heading.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        if heading.intrinsicContentSize.width + 4 > width {
+          heading.stringValue = shortTitle
+          heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        }
+      } else {
+        heading.font = .systemFont(ofSize: 11.5, weight: .medium)
+      }
+    }
+    heading.centerLine(x: start, y: midY, width: width)
+    heading.toolTip = notice == .goTo ? L("Press ⇧⌘G to fill in the folder path.") : notice?.text
+  }
+
 }
 private final class Lease {
   private let lock = NSLock()
@@ -865,7 +1222,7 @@ final class Attachment {
   private var observer: AXObserver?
   private var tokens = [NSObjectProtocol]()
   private var timer: Timer?, watchdog: DispatchWorkItem?
-  private var panel: PartnerPanel?, hint: NSTextField?
+  private var panel: PartnerPanel?
   private var current: UploadTarget?, suppressed: AXUIElement?
   private var pending: (target: UploadTarget, deadline: TimeInterval)?
   private var followup: DispatchWorkItem?
@@ -875,6 +1232,7 @@ final class Attachment {
 
   private var rows = [Candidate]()
   private var busy = false, checking = false, active = false, enabled = false
+  var choosingFile: Bool { busy || active || pending != nil || panel?.isVisible == true }
   init(_ owner: App) { self.owner = owner }
   func start() {
     guard !enabled else { return }
@@ -932,13 +1290,16 @@ final class Attachment {
     rows = []
     panel?.orderOut(nil)
     panel = nil
-    hint = nil
+    if owner?.previewedSuggestion != nil { owner?.closePreview() }
     if active {
       probeLog("detached")
       active = false
     }
   }
+  private var lastLog: String?
   private func probeLog(_ message: String) {
+    guard message != lastLog else { return }
+    lastLog = message
     owner?.logPicker(message)
   }
   private func detachObserver() {
@@ -984,6 +1345,13 @@ final class Attachment {
     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
   }
 
+  fileprivate func resumeUpdates() {
+    guard !busy, let owner, current != nil,
+      !rows.elementsEqual(owner.latest, by: { $0.file == $1.file })
+    else { return }
+    sync()
+  }
+
   func sync(signal: Bool = false) {
     guard enabled else { return }
     let front = NSWorkspace.shared.frontmostApplication
@@ -1002,6 +1370,7 @@ final class Attachment {
       timer?.invalidate()
       timer = nil
       if next != 0 {
+        if owner?.latest.isEmpty == true { owner?.index.reconcile() }
         attachObserver(next)
         timer = Timer.scheduledTimer(withTimeInterval: PickerTiming.fallback, repeats: true) {
           [weak self] _ in
@@ -1009,9 +1378,7 @@ final class Attachment {
         }
       }
     }
-    guard pid != 0, let owner, !owner.panel.isVisible, !owner.hasSettings,
-      !owner.latest.isEmpty
-    else {
+    guard pid != 0, let owner, owner.canShowSuggestions else {
       if active || checking || pending != nil || followup != nil { hide() }
       return
     }
@@ -1043,7 +1410,7 @@ final class Attachment {
     worker.async { [weak self] in
       guard let self, token.valid else { return }
       let (target, transitioning) = autoreleasepool { () -> (UploadTarget?, Bool) in
-        guard let t = self.probe.target(process) else {
+        guard let t = self.probe.target(process, forDisplay: true) else {
           return (nil, self.probe.transitioning)
         }
         let attached = prior?.same(t) == true
@@ -1057,7 +1424,7 @@ final class Attachment {
         let signalled = signal || self.missedSignal
         self.missedSignal = false
         guard token.valid, AXIsProcessTrusted(), let owner = self.owner,
-          !owner.panel.isVisible, !owner.hasSettings, !owner.latest.isEmpty,
+          owner.canShowSuggestions,
           NSWorkspace.shared.frontmostApplication?.processIdentifier == process
         else {
           self.hide()
@@ -1084,18 +1451,19 @@ final class Attachment {
         if let previous = self.suppressed, CFEqual(previous, target.sheet) { return }
         self.suppressed = nil
         if let old = self.current, !old.same(target) { self.hide() }
-        if let previous = self.current {
-          self.current = target
-          if previous.lists.isEmpty != target.lists.isEmpty {
-            for item in self.panel?.contentView?.subviews ?? [] {
-              (item as? SelectButton)?.isEnabled = !target.lists.isEmpty
-            }
-            self.hint?.stringValue =
-              target.lists.isEmpty ? L(Selection.view.rawValue) : target.host.caption
-          }
-          self.position(target)
+        if self.current != nil {
+          self.updateAttached(target, interacting: self.panel?.isInteracting == true)
           return
         }
+        let count = owner.latest.count
+        guard let placement = self.placement(target, count: count) else {
+          if self.pending != nil { self.hide() }
+          self.probeLog("off-screen")
+          return
+        }
+        // Start recovery on first sight, in parallel with Safari's safety
+        // interval. Do not bind names until the second check succeeds.
+        if self.pending?.target.same(target) != true { owner.index.reconcile() }
         if target.host == .safari {
           guard let first = self.pending, first.target.same(target),
             first.target.bounds == target.bounds,
@@ -1105,106 +1473,111 @@ final class Attachment {
             self.pending = (target, deadline)
             // Prepare an invisible, unnamed set of rows during the safety
             // interval. Do not bind file metadata or publish the window yet.
-            self.prepare(target.host, count: min(5, owner.latest.count))
+            self.prepare(target.host, count: count, at: placement)
             self.probeLog("settling")
             self.scheduleProbe(after: max(0, deadline - self.uptime))
             return
           }
         }
         self.pending = nil
-        self.present(target)
+        self.present(target, at: placement)
       }
     }
   }
-  private func position(_ t: UploadTarget) {
-    guard let panel, let primary = NSScreen.screens.first,
-      let frame = Placement.side(
-        of: t.bounds, primaryHeight: primary.frame.height,
-        visible: NSScreen.screens.map(\.visibleFrame), size: panel.frame.size)
-    else {
+  private func updateAttached(_ target: UploadTarget, interacting: Bool) {
+    guard let previous = current, let owner, !busy else { return }
+    // File equality includes the version stamp. A same-name, same-size save
+    // still needs fresh button bindings. Defer reordering under the pointer.
+    let incoming = owner.latest
+    let changed = !rows.elementsEqual(incoming, by: { $0.file == $1.file })
+    let refresh = changed && !interacting && owner.previewedSuggestion == nil
+    guard let placement = placement(target, count: refresh ? incoming.count : rows.count) else {
       hide()
       return
     }
-    if panel.frame != frame { panel.setFrame(frame, display: true) }
-    if !panel.isVisible {
-      panel.orderFrontRegardless()
-      active = true
-      probeLog("attached")
+    if refresh {
+      present(target, at: placement)
+      return
     }
+    current = target
+    if previous.pane?.kind != target.pane?.kind { panel?.show(nil) }
+    if panel?.notice == nil || panel?.notice == .changed {
+      panel?.show(changed ? .changed : nil)
+    }
+    position(placement)
   }
-  private func present(_ t: UploadTarget) {
-    guard let owner, !owner.panel.isVisible, !owner.hasSettings else { return }
-    rows = Array(owner.latest.prefix(5))
-    guard !rows.isEmpty else { return }
-    current = t
-    if panel == nil || panel?.frame.height != CGFloat(rows.count) * 56 + 79 {
-      prepare(t.host, count: rows.count)
-    }
-    for case let b as SelectButton in panel?.contentView?.subviews ?? [] {
-      b.configure(rows[b.tag], among: rows)
-      b.isEnabled = !t.lists.isEmpty
-    }
-    #if !QA_PILOT
-      hint?.stringValue = t.lists.isEmpty ? L(Selection.view.rawValue) : t.host.caption
-    #endif
+  private func placement(_ target: UploadTarget, count: Int) -> Placement? {
+    let screens = NSScreen.screens
+    guard let primary = screens.first else { return nil }
+    return Placement.suggestions(
+      of: target.bounds, primaryHeight: primary.frame.height,
+      visible: screens.map(\.visibleFrame), count: count, actionButtons: target.actionButtons)
+  }
+  private func position(_ placement: Placement) {
+    guard let panel else { return }
+    panel.arrange(placement)
     #if !QA_PREVIEW
-      position(t)
+      if !panel.isVisible {
+        panel.reveal()
+        active = true
+        probeLog("attached")
+      }
     #endif
   }
-  private func prepare(_ host: PickerHost, count: Int) {
-    let w: CGFloat = 300
-    let h = CGFloat(count) * 56 + 79
-    let p = PartnerPanel(
-      contentRect: CGRect(x: 0, y: 0, width: w, height: h),
-      styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
-    p.colorSpace = .sRGB
-    p.hidesOnDeactivate = false
-    p.level = .floating
-    p.hasShadow = true
-    p.isOpaque = false
-    p.backgroundColor = .clear
-    p.collectionBehavior = [.transient, .fullScreenAuxiliary, .moveToActiveSpace]
-    let v = PartnerSurface()
-    p.contentView = v
-    v.wantsLayer = true
-    v.updateColors()
-    v.layer?.cornerRadius = 16
-    v.layer?.masksToBounds = true
-    let icon = NSImageView(
-      image: NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)!)
-    icon.contentTintColor = .systemTeal
-    v.place(icon, 12, 10, 20, 22)
-    v.place(label(host.heading, 14, .semibold), 38, 10, 211, 22)
-    v.place(glyph(L("Dismiss Suggestions"), "xmark", self, #selector(close)), 258, 6, 30, 28)
-    for i in 0..<count {
-      let b = SelectButton(title: "", target: self, action: #selector(pick(_:)))
-      b.tag = i
-      b.isEnabled = false
-      v.place(b, 10, 39 + CGFloat(i) * 56, w - 20, 50)
+  private func present(_ t: UploadTarget, at placement: Placement) {
+    guard let owner, owner.canShowSuggestions else { return }
+    let anchor = current == nil ? nil : panel?.scroll.anchor(in: rows)
+    rows = owner.latest
+    current = t
+    prepare(t.host, count: rows.count, at: placement)
+    panel?.arrange(placement)
+    panel?.scroll.bind(position: anchor?.restored(in: rows) ?? 0) { [weak self, rows] index, _ in
+      let button = SelectButton(title: "", target: self, action: #selector(Attachment.pick(_:)))
+      button.tag = index
+      button.configure(rows[index], among: rows)
+      button.inspect = { [weak self] row, action in self?.inspect(row, action) }
+      button.isEnabled = self?.busy == false
+      return button
     }
-    #if QA_PILOT
-      let caption = L("Current folder only · You confirm")
-    #else
-      let caption = host.caption
-    #endif
-    let note = label(caption, 11.5, .regular, .secondaryLabelColor)
-    v.place(note, 14, h - 30, w - 28, 20)
-    hint = note
-    self.panel = p
-    p.setAccessibilityLabel(L("QuickAttach · %@ suggestions", host.label))
+    panel?.show(nil)
+    position(placement)
   }
-  @objc private func close() {
+  private func prepare(_ host: PickerHost, count: Int, at placement: Placement) {
+    if panel?.host != host || panel?.total != count {
+      panel?.orderOut(nil)
+      panel = PartnerPanel(host: host, count: count, owner: self, placement: placement)
+    }
+  }
+  @objc fileprivate func close() {
     suppressed = current?.sheet
     hide()
   }
-  @objc private func pick(_ button: SelectButton) {
-    guard !busy, let current, rows.indices.contains(button.tag), let owner, button.window === panel
-    else { return }
+  // A context menu can outlive a row refresh. Validate the original button
+  // and its file stamp at action time, never the current occupant of its slot.
+  private func validatedFile(_ button: SelectButton, retain: Bool) -> File? {
+    guard !busy, button.isEnabled, current != nil, rows.indices.contains(button.tag),
+      let owner, let panel, button.window === panel, panel.scroll.items[button.tag] === button
+    else { return nil }
     let target = rows[button.tag].file
-    guard owner.resolve(target, retain: true) else {
-      hint?.stringValue = L(Selection.stale.rawValue)
+    guard owner.resolve(target, retain: retain) else {
+      panel.show(.result(.stale), for: button)
+      return nil
+    }
+    return target
+  }
+  private func inspect(_ button: SelectButton, _ action: SelectButton.Inspection) {
+    guard let owner, let panel, let file = validatedFile(button, retain: action == .reveal) else {
       return
     }
+    if owner.previewedSuggestion != nil { owner.closePreview() }
+    switch action {
+    case .preview: owner.previewFile(file, alongside: panel)
+    case .reveal: owner.revealInFinder(file)
+    }
+  }
+  @objc fileprivate func pick(_ button: SelectButton) {
+    guard let current, let target = validatedFile(button, retain: true) else { return }
+    if owner?.previewedSuggestion != nil { owner?.closePreview() }
     // Retire any in-flight observation before user navigation creates a nested sheet.
     generation += 1
     missedSignal = false
@@ -1213,11 +1586,10 @@ final class Attachment {
     let revision = generation
     busy = true
     watchdog?.cancel()
-    for other in panel?.contentView?.subviews.compactMap({ $0 as? SelectButton }) ?? [] {
-      other.verified = false
+    for other in panel?.buttons ?? [] {
       other.isEnabled = false
     }
-    hint?.stringValue = L("Verifying selection…")
+    panel?.beginSelection(button)
     let timeout = DispatchWorkItem { [weak self] in
       guard let self, self.generation == revision, self.busy else { return }
       self.close()
@@ -1230,7 +1602,7 @@ final class Attachment {
       let outcome = self.probe.choose(target, from: current, valid: { token.valid }) { status in
         DispatchQueue.main.async {
           guard self.generation == revision, self.busy else { return }
-          self.hint?.stringValue = status
+          self.panel?.progress(status)
           self.probeLog("progress")
         }
       }
@@ -1238,22 +1610,17 @@ final class Attachment {
         guard let self, let button, self.generation == revision else { return }
         timeout.cancel()
         self.busy = false
-        for other in self.panel?.contentView?.subviews.compactMap({ $0 as? SelectButton }) ?? [] {
+        for other in self.panel?.buttons ?? [] {
           other.isEnabled = true
         }
-        self.hint?.stringValue = L(outcome.rawValue)
+        self.panel?.show(.result(outcome), for: button) { [weak self] in self?.resumeUpdates() }
         self.probeLog(String(describing: outcome))
-        if outcome == .verified {
-          button.verified = true
-          DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self, weak button] in
-            guard let self, let button, self.generation == revision, !self.busy,
-              self.hint?.stringValue == L(outcome.rawValue)
-            else { return }
-            button.verified = false
-            self.hint?.stringValue = L("Review and confirm in the file dialog.")
-          }
+        if outcome == .stale {
+          // A replaced workbook invalidates this click, not the whole dialog.
+          // Refresh the candidates, but never retry the selection on a new file.
+          self.owner?.index.reconcile()
+          self.sync()
         }
-        if outcome == .stale { self.close() }
       }
     }
   }
@@ -1261,23 +1628,49 @@ final class Attachment {
 
 #if QA_DISPLAY || QA_PREVIEW
   extension Attachment {
+    #if QA_PREVIEW
+      var previewScroll: FileScrollView? { panel?.scroll }
+      func recheckFixture(interacting: Bool) -> [File] {
+        guard let current else { return [] }
+        updateAttached(current, interacting: interacting || panel?.isInteracting == true)
+        guard let panel else { return [] }
+        precondition(panel.total == rows.count)
+        for button in panel.buttons {
+          precondition(button.toolTip?.hasPrefix(rows[button.tag].file.url.path + "\n") == true)
+        }
+        if !interacting, let view = panel.contentView {
+          view.layoutSubtreeIfNeeded()
+          let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+          view.cacheDisplay(in: view.bounds, to: bitmap)
+        }
+        return rows.map(\.file)
+      }
+    #endif
     // Presentation-only benchmark. No AX reads, candidate actions or host input.
-    func showFixture(on screen: NSScreen) {
+    func showFixture(
+      on screen: NSScreen, host: PickerHost = .safari, layout: Placement? = nil,
+      name: String = "suggestions"
+    ) {
       let area = screen.visibleFrame
       let box = CGRect(
         x: area.midX - 440, y: NSScreen.screens[0].frame.height - area.midY - 224,
         width: 880, height: 448)
       let marker = AXUIElementCreateApplication(getpid())
       let t = UploadTarget(
-        host: .safari, observedAt: uptime, pid: getpid(), sheet: marker, ok: marker,
-        lists: [marker], bounds: box)
+        host: host, observedAt: uptime, pid: getpid(), sheet: marker, ok: marker,
+        pane: PickerPane(kind: .list, container: marker), bounds: box)
+      let count = owner?.latest.count ?? 0
+      guard let layout = layout ?? placement(t, count: count) else {
+        fatalError("The sample dialog is off screen")
+      }
+      if host == .safari { prepare(host, count: count, at: layout) }
+      present(t, at: layout)
       #if QA_PREVIEW
-        prepare(t.host, count: min(5, owner?.latest.count ?? 0))
-      #endif
-      present(t)
-      #if QA_PREVIEW
-        guard let panel else { fatalError() }
-        capture(panel.contentView!, "suggestions")
+        guard let panel, let view = panel.contentView else { fatalError() }
+        precondition(panel.total == count)
+        panel.checkLayout()
+        capture(view, name)
+        if name.hasPrefix("chrome-") { panel.checkNotices(name) }
       #else
         guard let panel, panel.isVisible, panel.screen == screen else {
           fatalError("The display has no room beside the sample dialog")

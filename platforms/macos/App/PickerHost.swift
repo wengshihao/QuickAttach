@@ -15,15 +15,6 @@ enum PickerHost: Int, CaseIterable {
 
   var preference: String { self == .safari ? "safariAssist" : "chromeAssist" }
   var label: String { self == .safari ? "Safari" : "Chrome" }
-  var heading: String {
-    self == .safari ? L("Safari · Choose a file") : L("Chrome · Choose a file")
-  }
-  var option: String { self == .safari ? L("Safari uploads") : L("Chrome files") }
-  var caption: String {
-    self == .safari
-      ? L("Pick a file here. Confirm in Safari.") : L("Pick a file here. Confirm in Chrome.")
-  }
-
   func accepts(title: String?, prompt: Bool) -> Bool {
     switch self {
     case .safari: return prompt && ["上传", "上傳", "Upload"].contains(title ?? "")

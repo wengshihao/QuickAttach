@@ -3,12 +3,18 @@ import Shared
 
 // Native button tracking and VoiceOver, with one small drawing pass per row.
 // Drawing text separately keeps both the source and file extension visible.
-final class SelectButton: NSButton {
-  private var name = "", source = "", sizeText = "", monogram = ""
+final class SelectButton: NSButton, NSMenuDelegate {
+  enum Inspection { case preview, reveal }
+  var inspect: ((SelectButton, Inspection) -> Void)?
+  private(set) var trackingMenu = false
+  private var face: FileFace?
   private var hovering = false
-  private var tint = NSColor.systemTeal
-  var verified = false {
-    didSet { needsDisplay = true }
+  var feedback = FileFace.State.idle {
+    didSet {
+      guard oldValue != feedback else { return }
+      setAccessibilitySelected(feedback == .verified)
+      needsDisplay = true
+    }
   }
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -29,70 +35,62 @@ final class SelectButton: NSButton {
     needsDisplay = true
   }
 
+  override func rightMouseDown(with event: NSEvent) {
+    guard let menu = menu(for: event) else { return }
+    NSMenu.popUpContextMenu(menu, with: event, for: self)
+  }
+  override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control) {
+      rightMouseDown(with: event)
+    } else {
+      super.mouseDown(with: event)
+    }
+  }
+  override func menu(for event: NSEvent) -> NSMenu? {
+    guard isEnabled, inspect != nil else { return nil }
+    let actions = NSMenu()
+    actions.delegate = self
+    for (title, symbol, selector) in [
+      (L("Preview"), "eye", #selector(previewFile)),
+      (L("Show in Finder"), "folder", #selector(revealFile)),
+    ] {
+      let item = actions.addItem(withTitle: title, action: selector, keyEquivalent: "")
+      item.target = self
+      item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    }
+    return actions
+  }
+  func menuWillOpen(_ menu: NSMenu) {
+    trackingMenu = true
+    needsDisplay = true
+  }
+  func menuDidClose(_ menu: NSMenu) {
+    trackingMenu = false
+    needsDisplay = true
+  }
+  @objc private func previewFile() { inspect?(self, .preview) }
+  @objc private func revealFile() { inspect?(self, .reveal) }
+
   func configure(_ row: Candidate, among rows: [Candidate]) {
     let file = row.file
-    name = file.name
-    source = pathLabel(file, among: rows) + " · " + age(row)
-    sizeText = ByteCountFormatter.string(fromByteCount: file.stamp.size, countStyle: .file)
-    let ext = file.url.pathExtension
-    monogram = ext.isEmpty ? "FILE" : String(ext.prefix(4)).uppercased()
-    tint = file.kind == "pdf" ? .systemRed : file.kind == "image" ? .systemTeal : .systemBlue
+    let content = FileFace(row, folder: pathLabel(file, among: rows))
+    face = content
     isBordered = false
     setButtonType(.momentaryChange)
-    setAccessibilityLabel(L("Select %@, %@, %@", name, source, sizeText))
-    setAccessibilityHelp(L("Selects the file. You confirm the final choice."))
-    toolTip = file.url.path + "\n" + L("Selects the file. You confirm the final choice.")
+    setAccessibilityLabel(L("Select %@, %@, %@", file.name, content.detail, content.size))
+    let help =
+      L("Selects the file. You confirm the final choice.") + "\n"
+      + L("Right-click a file to preview it or show it in Finder.")
+    setAccessibilityHelp(help)
+    toolTip = [
+      file.url.path, content.detail + " · " + content.size,
+      help,
+    ].joined(separator: "\n")
   }
 
   override func draw(_ dirtyRect: NSRect) {
-    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let ink = NSColor(
-      srgbRed: dark ? 0.96 : 0.10, green: dark ? 0.97 : 0.12,
-      blue: dark ? 0.98 : 0.15, alpha: isEnabled ? 1 : 0.55)
-    let accent = verified ? NSColor.systemGreen : .controlAccentColor
-    let highlight = isEnabled && (hovering || isHighlighted)
-    let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
-    (verified || highlight ? accent : ink).withAlphaComponent(
-      isHighlighted ? 0.20 : (verified || highlight ? 0.12 : (dark ? 0.065 : 0.035))
-    ).setFill()
-    card.fill()
-    if verified || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {
-      (verified ? accent : ink).withAlphaComponent(0.7).setStroke()
-      card.stroke()
-    }
-    let badge = NSRect(x: 9, y: 10, width: 34, height: 30)
-    tint.withAlphaComponent(isEnabled ? 0.13 : 0.05).setFill()
-    NSBezierPath(roundedRect: badge, xRadius: 7, yRadius: 7).fill()
-    func drawText(
-      _ text: String, _ rect: NSRect, _ font: NSFont, _ color: NSColor,
-      _ alignment: NSTextAlignment = .left
-    ) {
-      let style = NSMutableParagraphStyle()
-      style.lineBreakMode = .byTruncatingMiddle
-      style.alignment = alignment
-      (text as NSString).draw(
-        in: rect,
-        withAttributes: [
-          .font: font, .foregroundColor: color, .paragraphStyle: style,
-        ])
-    }
-    drawText(
-      monogram, NSRect(x: 9, y: 19, width: 34, height: 14),
-      .systemFont(ofSize: monogram.count > 3 ? 8.5 : 10, weight: .bold),
-      tint.blended(withFraction: dark ? 0.30 : 0.23, of: ink) ?? ink, .center)
-    let subtle = ink.withAlphaComponent(isEnabled ? 0.72 : 0.45)
-    drawText(
-      name, NSRect(x: 51, y: 6, width: bounds.width - 62, height: 19),
-      .systemFont(ofSize: 13, weight: .medium), ink)
-    let detailFont = NSFont.systemFont(ofSize: 11.5)
-    let side = verified ? L("✓ Selected") : sizeText
-    let sizeWidth = min(
-      77, ceil((side as NSString).size(withAttributes: [.font: detailFont]).width) + 2)
-    drawText(
-      source, NSRect(x: 51, y: 27, width: bounds.width - 69 - sizeWidth, height: 17),
-      detailFont, subtle)
-    drawText(
-      side, NSRect(x: bounds.width - 11 - sizeWidth, y: 27, width: sizeWidth, height: 17),
-      detailFont, verified ? ink : subtle, .right)
+    face?.draw(
+      in: bounds, state: feedback, hover: isEnabled && (hovering || trackingMenu),
+      pressed: isHighlighted)
   }
 }

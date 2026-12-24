@@ -5,7 +5,7 @@ import Shared
 func runPilot(_ app: App) {
   let base = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
     .appendingPathComponent("fixtures/generated/Picker")
-  app.grants = [Grant(base)].compactMap { $0 }
+  app.grants = [Grant(base, includesSubfolders: false)].compactMap { $0 }
   guard app.grants.count == 1 else {
     print("Pilot missing fixtures")
     app.quit()

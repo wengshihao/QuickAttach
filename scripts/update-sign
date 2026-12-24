@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .local
+tool="$PWD/.local/QuickAttachSigner"
+if [[ ! -x "$tool" || scripts/UpdateSigning.swift -nt "$tool" || platforms/macos/App/UpdateRelease.swift -nt "$tool" ]]; then
+  swiftc -O platforms/macos/App/UpdateRelease.swift scripts/UpdateSigning.swift -o "$tool"
+fi
+exec "$tool" "$@"

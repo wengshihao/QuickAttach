@@ -47,8 +47,15 @@ enum PickerRules {
   }
 
   static func eligible(_ file: File, grants: [Grant]) -> Bool {
-    file.temporary
-      || grants.contains { $0.enabled && $0.id == file.source.id && $0.key == file.source.key }
+    if file.temporary { return true }
+    let source = file.source
+    guard let grant = grants.first(where: { $0.id == source.id }),
+      grant.enabled, grant.key == source.rootKey
+    else { return false }
+    if !source.isNested { return true }
+    // A newly added child grant supersedes a previously rendered row,
+    // including when that child is paused.
+    return grant.includesSubfolders && !grants.contains { source.passesThroughSubfolder($0.key) }
   }
 }
 

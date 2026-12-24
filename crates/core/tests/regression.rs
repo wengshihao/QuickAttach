@@ -37,6 +37,34 @@ fn event(n: u64, kind: &str) -> Event {
     }
 }
 #[test]
+fn newest_write_survives_a_coalesced_batch() {
+    let mut engine = Engine::default();
+    let mut query = Context {
+        now: 120,
+        policy: "recent-v2".into(),
+        limit: Some(5),
+        ..Context::default()
+    };
+    for n in 1..=6 {
+        let mut write = event(n, "changed");
+        write.id = n.to_string();
+        write.mtime = 40 + n as i64;
+        engine.ingest(vec![write]);
+    }
+    let result = engine.suggest(&query);
+    assert_eq!(result.items[0].id, "6");
+    assert_eq!(result.items[0].recent_at, 100);
+    assert_eq!(result.items.len(), 5);
+    query.policy = "recent-v1".into();
+    assert_eq!(engine.suggest(&query).items[0].id, "1");
+    query.policy = "recent-v2".into();
+    let mut download = event(7, "added");
+    download.at = 110;
+    download.mtime = 1;
+    engine.ingest(vec![download]);
+    assert_eq!(engine.suggest(&query).items[0].id, "A");
+}
+#[test]
 fn lifecycle() {
     let mut e = Engine::default();
     let q = Context {

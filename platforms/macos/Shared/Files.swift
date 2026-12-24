@@ -22,15 +22,59 @@ public struct Stamp: Equatable {
   }
 }
 public struct Source: Equatable {
+  // id belongs to the grant. url and key always identify the file's actual
+  // parent, so picker navigation and same-name checks stay exact.
+  private struct Ancestor: Equatable {
+    let url: URL, key: String
+  }
+  private let ancestors: [Ancestor]
   public let id: String, url: URL, key: String
+  public var rootKey: String { ancestors.first?.key ?? key }
+  public var isNested: Bool { !ancestors.isEmpty }
+  public func passesThroughSubfolder(_ folderKey: String) -> Bool {
+    isNested && (key == folderKey || ancestors.dropFirst().contains { $0.key == folderKey })
+  }
   public init?(id: String, url: URL) {
     let u = url.standardizedFileURL
     guard let stamp = Stamp.read(u, directory: true), u.path != "/" else { return nil }
     self.id = id
     self.url = u
     key = stamp.key
+    ancestors = []
   }
-  public var valid: Bool { Stamp.read(url, directory: true)?.key == key }
+  private init(parent: Source, url: URL, key: String) {
+    id = parent.id
+    self.url = url
+    self.key = key
+    ancestors = parent.ancestors + [Ancestor(url: parent.url, key: parent.key)]
+  }
+
+  public func child(_ directory: URL) -> Source? {
+    guard directory.isFileURL,
+      directory.deletingLastPathComponent().standardizedFileURL.path == url.path,
+      ![".", ".."].contains(directory.lastPathComponent),
+      File.acceptsName(directory),
+      let stamp = Stamp.read(directory, directory: true),
+      stamp.key != key, !ancestors.contains(where: { $0.key == stamp.key }),
+      let values = try? directory.resourceValues(forKeys: [
+        .isPackageKey, .isHiddenKey, .isAliasFileKey, .isSymbolicLinkKey, .isVolumeKey,
+        .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
+      ]),
+      values.isPackage == false, values.isHidden != true,
+      values.isSymbolicLink != true, values.isAliasFile != true, values.isVolume != true,
+      values.isUbiquitousItem != true || values.ubiquitousItemDownloadingStatus == .current
+    else { return nil }
+    // A bookmark may use /var while the directory listing uses /private/var.
+    // Build on the verified parent so each level keeps the same spelling.
+    let child = url.appendingPathComponent(directory.lastPathComponent, isDirectory: true)
+    return Source(parent: self, url: child, key: stamp.key)
+  }
+  public var valid: Bool {
+    for ancestor in ancestors {
+      guard Stamp.read(ancestor.url, directory: true)?.key == ancestor.key else { return false }
+    }
+    return Stamp.read(url, directory: true)?.key == key
+  }
 }
 public struct File: Equatable {
   public let source: Source, url: URL, stamp: Stamp, kind: String?
@@ -43,26 +87,30 @@ public struct File: Equatable {
       .replacingOccurrences(
         of: #"(?i)(\s*\(\d+\)|[ _-]+(copy|副本)( \d+)?)$"#, with: "", options: .regularExpression)
   }
+  public static func acceptsName(_ url: URL) -> Bool {
+    let name = url.lastPathComponent
+    return !name.hasPrefix(".") && !name.hasPrefix("~$")
+      && !["crdownload", "download", "part", "partial", "tmp", "opdownload", "filepart", "icloud"]
+        .contains(url.pathExtension.lowercased())
+  }
   public init?(source: Source, url: URL) {
-    let ext = url.pathExtension.lowercased()
-    guard
-      !["crdownload", "download", "part", "partial", "tmp", "opdownload", "filepart", "icloud"]
-        .contains(ext),
-      !url.lastPathComponent.hasPrefix("."), !url.lastPathComponent.hasPrefix("~$"),
+    guard Self.acceptsName(url),
       url.deletingLastPathComponent().standardizedFileURL.path == source.url.path,
       let s = Stamp.read(url)
     else { return nil }
     let fresh = URL(fileURLWithPath: url.path)
     guard
       let attrs = try? fresh.resourceValues(forKeys: [
-        .isHiddenKey, .isPackageKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey,
+        .isHiddenKey, .isPackageKey, .isAliasFileKey, .isUbiquitousItemKey,
+        .ubiquitousItemDownloadingStatusKey,
       ]),
-      attrs.isHidden != true, attrs.isPackage != true,
+      attrs.isHidden != true, attrs.isPackage != true, attrs.isAliasFile != true,
       attrs.isUbiquitousItem != true || attrs.ubiquitousItemDownloadingStatus == .current
     else { return nil }
     self.source = source
     self.url = URL(fileURLWithPath: url.path, isDirectory: false)
     stamp = s
+    let ext = url.pathExtension.lowercased()
     if let type = UTType(filenameExtension: ext), !type.isDynamic {
       kind = type.conforms(to: .pdf) ? "pdf" : type.conforms(to: .image) ? "image" : type.identifier
     } else {
@@ -97,13 +145,17 @@ public struct Candidate {
 }
 /// Owned by the index queue. Tombstones never survive a reset.
 public final class Catalog {
+  // Keep a buffer in the index beyond the recent files available to browse.
+  public static let recentLimit = 100
   var engine = Engine(), files: [String: File] = [:], groups: [String: String] = [:]
   var generation: UInt64 = 0
   var pastes: [String: (File, String)] = [:]
   public init() {}
   public func importImage(_ file: File, session: String) { pastes[file.id] = (file, session) }
   public func remove(_ file: File) { pastes.removeValue(forKey: file.id) }
-  public func replace(_ incoming: [File], live: Set<String>, session: String, now: Int64 = millis())
+  public func replace(
+    _ incoming: [File], observed: [String: Int64] = [:], session: String, now: Int64 = millis()
+  )
     throws -> [Candidate]
   {
     generation += 1
@@ -138,7 +190,7 @@ public final class Catalog {
         old.url != f.url && old.stamp.modified == f.stamp.modified && old.stamp.size == f.stamp.size
       {
         action = "moved"
-      } else if live.contains(f.source.id) {
+      } else if observed[f.id] != nil {
         action = old == nil ? "added" : "changed"
       } else {
         action = "snapshot"
@@ -148,15 +200,18 @@ public final class Catalog {
         if groups[name] == nil { groups[name] = UUID().uuidString }
         token = groups[name]
       }
+      // Backfilling a vacated slot from the same directory is not a new save.
+      let at = min(now, observed[f.id] ?? now)
       events.append(
-        f.event(generation, at: now, action: action, group: token, session: pastes[f.id]?.1))
+        f.event(generation, at: at, action: action, group: token, session: pastes[f.id]?.1))
       if events.count == 32 { try flush() }
     }
     try flush()
     let result = try engine.rank(
       query: [
-        "sessionId": session, "revision": generation, "now": now, "limit": 5, "trigger": "manual",
-        "policy": "recent-v1",
+        "sessionId": session, "revision": generation, "now": now, "limit": Self.recentLimit,
+        "trigger": "manual",
+        "policy": "recent-v2",
       ])
     guard result.sessionId == session, result.revision == generation else { throw Failure.changed }
     committed = true

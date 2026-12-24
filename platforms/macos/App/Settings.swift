@@ -20,7 +20,7 @@ private final class SettingsBackground: NSView {
       NSRect(x: 24, y: 468, width: 96, height: 30),
       NSRect(x: 128, y: 468, width: 96, height: 30),
       NSRect(x: 232, y: 468, width: 156, height: 30),
-      NSRect(x: 122, y: 191, width: 105, height: 28),
+      NSRect(x: 151, y: 191, width: 105, height: 28),
     ] {
       NSBezierPath(roundedRect: r, xRadius: 8, yRadius: 8).fill()
     }
@@ -29,6 +29,7 @@ private final class SettingsBackground: NSView {
 
 private final class SettingAction: NSButton {
   private var inside = false { didSet { needsDisplay = true } }
+  var showsChevron = false
   private var hoverArea: NSTrackingArea?
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -53,13 +54,28 @@ private final class SettingAction: NSButton {
     ]
     let text = title as NSString
     let size = text.size(withAttributes: attrs)
+    let center = showsChevron ? bounds.midX - 7 : bounds.midX
     text.draw(
-      at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2),
+      at: NSPoint(x: center - size.width / 2, y: bounds.midY - size.height / 2),
       withAttributes: attrs)
+    if showsChevron,
+      let icon = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+        .withSymbolConfiguration(
+          .init(pointSize: 10, weight: .semibold).applying(
+            .init(paletteColors: [.secondaryLabelColor])))
+    {
+      let rect = NSRect(
+        x: bounds.maxX - 14 - icon.size.width / 2, y: bounds.midY - icon.size.height / 2,
+        width: icon.size.width, height: icon.size.height)
+      icon.draw(
+        in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
+      )
+    }
   }
 }
 
-private func actionButton(_ text: String, _ target: AnyObject, _ action: Selector) -> NSButton {
+private func actionButton(_ text: String, _ target: AnyObject, _ action: Selector) -> SettingAction
+{
   let b = SettingAction(title: text, target: target, action: action)
   b.isBordered = false
   b.font = .systemFont(ofSize: 13, weight: .medium)
@@ -104,7 +120,8 @@ extension App {
   }
 
   @objc func preferences() {
-    if dragging || panel.attachedSheet != nil || settings.attachedSheet != nil { return }
+    guard canLeaveSetup(), !dragging, panel.attachedSheet == nil, settings.attachedSheet == nil
+    else { return }
     attachment.hide()
     if panel.isVisible {
       previous = nil
@@ -119,23 +136,38 @@ extension App {
     let offset =
       oldScroll.map { ($0.documentView?.bounds.height ?? 0) - $0.documentVisibleRect.maxY } ?? 0
     let view = SettingsBackground(frame: settings.contentView!.bounds)
-    view.place(label(L("QuickAttach Settings"), 14, .semibold), 24, 590, 230, 24)
+    func line(_ field: NSTextField, x: CGFloat, center: CGFloat, width: CGFloat) {
+      field.centerLine(x: x, y: center, width: width)
+      view.addSubview(field)
+    }
+    let headerY: CGFloat = 603
+    line(label(L("QuickAttach Settings"), 14, .semibold), x: 22, center: headerY, width: 230)
     let version =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     let build = label(version, 12, .medium, .secondaryLabelColor)
     build.alignment = .right
-    view.place(build, 388, 590, 105, 24)
-    let close = actionButton("×", self, #selector(closePreferences))
-    close.font = .systemFont(ofSize: 20)
-    close.setAccessibilityLabel(L("Close Settings"))
+    line(build, x: 388, center: headerY, width: 105)
+    if updates.enabled {
+      let check = actionButton(L("Check for Updates…"), self, #selector(checkForUpdates))
+      check.contentTintColor = .controlAccentColor
+      view.place(check, 268, headerY - 15, 162, 30)
+      build.frame.origin.x = 431
+      build.frame.size.width = 62
+    }
+    let close = glyph(L("Close Settings"), "xmark", self, #selector(closePreferences))
     close.toolTip = L("Close Settings  Esc")
-    view.place(close, 509, 587, 32, 30)
+    view.place(close, 509, headerY - 15, 32, 30)
     settings.contentView = view
-    view.place(label(L("Folders"), 18, .semibold), 24, 532, 210, 30)
-    view.place(
-      label(
-        L("Only files directly in each folder appear. Pause a folder to stop watching it."), 12,
-        .regular, .secondaryLabelColor), 24, 509, 500, 21)
+    func symbol(
+      _ name: String, x: CGFloat = 23, center: CGFloat, tint: NSColor = .secondaryLabelColor
+    ) {
+      let mark = NSImageView()
+      mark.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+      mark.contentTintColor = tint
+      mark.symbolConfiguration = .init(pointSize: 14, weight: .medium)
+      view.place(mark, x, center - 12, 21, 24)
+    }
+    line(label(L("Folders"), 18, .semibold), x: 22, center: 537, width: 210)
     for option in SourcePreset.allCases {
       let b = actionButton(option.title + "…", self, #selector(addPreset(_:)))
       b.tag = option.rawValue
@@ -149,10 +181,14 @@ extension App {
       frame: NSRect(
         x: 0, y: 0, width: 496, height: max(viewport.height, CGFloat(grants.count * 48))))
     if grants.isEmpty {
-      content.place(
-        label(
-          L("No folders yet. You can still paste an image in Recent Files."), 13, .regular,
-          .secondaryLabelColor), 0, 102, 480, 35)
+      let empty = NSImageView()
+      empty.image = NSImage(systemSymbolName: "folder.badge.plus", accessibilityDescription: nil)
+      empty.symbolConfiguration = .init(pointSize: 26, weight: .regular)
+      empty.contentTintColor = .secondaryLabelColor
+      content.place(empty, 237, 79, 42, 34)
+      let prompt = label(L("Add your first folder above."), 13, .regular, .secondaryLabelColor)
+      prompt.alignment = .center
+      content.place(prompt, 16, 42, 484, 24)
     }
     for (i, g) in grants.enumerated() {
       let y = content.bounds.height - CGFloat(i + 1) * 48
@@ -160,7 +196,7 @@ extension App {
       let location = source?.url
       let title = label(location?.lastPathComponent ?? L("Folder unavailable"), 13, .medium)
       title.toolTip = location?.path
-      content.place(title, 0, y + 24, 235, 21)
+      content.place(title, 0, y + 23, 158, 18)
       content.place(
         label(
           !g.enabled
@@ -168,7 +204,16 @@ extension App {
             : errors.contains(g.id) || source == nil
               ? L("Could not watch this folder")
               : ((location?.path ?? "") as NSString).abbreviatingWithTildeInPath, 11,
-          .regular, .secondaryLabelColor), 0, y + 5, 235, 18)
+          .regular, .secondaryLabelColor), 0, y + 7, 158, 14)
+      #if !QA_PILOT
+        let nested = SettingCheck(
+          checkboxWithTitle: L("Subfolders"), target: self, action: #selector(toggleSubfolders(_:)))
+        nested.state = g.includesSubfolders ? .on : .off
+        nested.tag = i
+        nested.toolTip = L("Include subfolders") + " · " + title.stringValue
+        nested.setAccessibilityLabel(nested.toolTip)
+        content.place(nested, 166, y + 10, 108, 28)
+      #endif
       for (j, pair) in [
         (g.enabled ? L("Pause") : L("Resume"), #selector(pause(_:))),
         (L("Reauthorize"), #selector(renew(_:))),
@@ -178,7 +223,7 @@ extension App {
         if j == 2 { b.contentTintColor = .systemRed }
         b.setAccessibilityLabel(pair.0 + " " + title.stringValue)
         b.tag = i
-        content.place(b, [238, 302, 395][j], y + 9, [65, 94, 67][j], 32)
+        content.place(b, [274, 338, 432][j], y + 8, [64, 94, 64][j], 32)
       }
     }
     if content.bounds.height > viewport.height {
@@ -195,10 +240,12 @@ extension App {
     #if QA_PILOT
       view.place(label(L("Safari suggestions · Pilot"), 14, .semibold), 24, 254, 510, 28)
     #else
-      view.place(label(L("Suggest in"), 13, .semibold), 24, 263, 72, 24)
+      let browserY: CGFloat = 275
+      symbol("globe", center: browserY)
+      line(label(L("Suggest in"), 13, .semibold), x: 51, center: browserY, width: 92)
       for host in PickerHost.allCases {
         let follow = SettingCheck(
-          checkboxWithTitle: host.option, target: self, action: #selector(changeAssist(_:)))
+          checkboxWithTitle: host.label, target: self, action: #selector(changeAssist(_:)))
         follow.tag = host.rawValue
         follow.state = follows(host) ? .on : .off
         follow.font = .systemFont(ofSize: 13, weight: .medium)
@@ -206,55 +253,66 @@ extension App {
           host == .safari
           ? L("Show beside Safari upload dialogs only")
           : L("Includes Chrome’s Open File command and web uploads")
-        view.place(follow, host == .safari ? 108 : 240, 262, host == .safari ? 127 : 143, 26)
+        view.place(follow, host == .safari ? 149 : 252, browserY - 13, 96, 26)
       }
       if assistEnabled && !trusted {
-        let grant = actionButton(L("Allow Access…"), self, #selector(requestAssist))
+        let grant = actionButton(L("Allow Access…"), self, #selector(openAccessSettings))
         grant.contentTintColor = .controlAccentColor
-        view.place(grant, 382, 257, 163, 34)
-      } else {
-        let badge = label(
-          trusted ? L("Allowed") : L("Off"), 12, .medium,
-          trusted ? .systemGreen : .secondaryLabelColor)
-        badge.alignment = .right
-        view.place(badge, 438, 264, 100, 23)
+        view.place(grant, 382, browserY - 17, 163, 34)
+      } else if trusted && assistEnabled {
+        symbol("checkmark.circle.fill", x: 514, center: browserY, tint: .systemGreen)
       }
     #endif
     let info =
       !assistEnabled
-      ? L("Browser suggestions need Accessibility access. Manual mode works without it.")
+      ? L("Browser suggestions require Accessibility access.")
       : !trusted
-        ? L("Allow QuickAttach in Privacy & Security. Manual mode is still available.")
-        : follows(.chrome)
-          ? L("Suggestions also appear for ⌘O in Chrome. You confirm the final choice.")
-          : L("Choose a suggestion to select a file. You confirm the upload.")
+        ? L("Allow QuickAttach in Privacy & Security.")
+        : L("Pick a suggestion, then confirm in the browser.")
     let help = label(info, 12, .regular, .secondaryLabelColor)
-    help.toolTip = info
-    view.place(help, 24, 237, 517, 22)
-    view.place(label(L("Shortcut"), 13, .medium), 24, 192, 100, 26)
+    line(help, x: 51, center: 251, width: 487)
+    let shortcutY: CGFloat = 205
+    symbol("keyboard", center: shortcutY)
+    line(label(L("Shortcut"), 13, .semibold), x: 51, center: shortcutY, width: 94)
     let shortcut = shortcutTitles[shortcutIndex]
-    let key = actionButton(shortcut + "   ⌄", self, #selector(chooseKey(_:)))
+    let key = actionButton(shortcut, self, #selector(chooseKey(_:)))
     key.setAccessibilityLabel(L("Shortcut, %@", shortcut))
-    view.place(key, 126, 191, 98, 28)
-    view.place(
-      label(
-        conflict
-          ? L("Shortcut in use. Choose another.") : L("Or click the paper clip in the menu bar."),
-        12, .regular, .secondaryLabelColor), 252,
-      192, 266, 24)
+    key.toolTip = L("Or click the paper clip in the menu bar.")
+    key.showsChevron = true
+    view.place(key, 151, shortcutY - 14, 105, 28)
+    if conflict {
+      symbol("exclamationmark.triangle.fill", x: 263, center: shortcutY, tint: .systemOrange)
+      line(
+        label(L("Shortcut in use. Choose another."), 12, .medium), x: 291, center: shortcutY,
+        width: 245)
+    }
     let compare = SettingCheck(
-      checkboxWithTitle: L("Allow local PDF comparison"), target: self,
+      checkboxWithTitle: L("Compare PDFs locally"), target: self,
       action: #selector(toggleCompare(_:)))
     compare.state = defaults.bool(forKey: "compare") ? .on : .off
-    view.place(compare, 22, 150, 400, 26)
-    view.place(
+    let compareY: CGFloat = 163
+    symbol("rectangle.split.2x1", center: compareY)
+    view.place(compare, 51, compareY - 13, 425, 26)
+    line(
       label(
-        L("Files are read only on request. Limit per file is 25 MiB and 30 pages."), 12, .regular,
-        .secondaryLabelColor), 43, 128, 470, 20)
-    view.place(
-      label(
-        L("QuickAttach keeps files and suggestions on this Mac."), 12, .regular,
-        .secondaryLabelColor), 24, 86, 490, 24)
+        L("Only when you compare. Up to 25 MiB and 30 pages per PDF."), 12, .regular,
+        .secondaryLabelColor), x: 51, center: compareY - 24, width: 470)
+    let privacyY: CGFloat = 101
+    if updates.enabled {
+      symbol("arrow.triangle.2.circlepath", center: privacyY)
+      let automatic = SettingCheck(
+        checkboxWithTitle: L("Automatically check for updates"),
+        target: self, action: #selector(setAutomaticUpdates(_:)))
+      automatic.state = updates.automatic ? .on : .off
+      automatic.toolTip = L("Check GitHub daily. Download only when you choose to update.")
+      view.place(automatic, 51, privacyY - 13, 390, 26)
+    } else {
+      symbol("lock", center: privacyY)
+      line(
+        label(
+          L("QuickAttach keeps files and suggestions on this Mac."), 12, .regular,
+          .secondaryLabelColor), x: 51, center: privacyY, width: 486)
+    }
     for (i, item) in [
       (L("Clear History…"), #selector(clear)), (L("Reset App…"), #selector(resetAll)),
       (L("Quit"), #selector(quit)),
@@ -290,11 +348,21 @@ extension App {
     }
   }
   @objc func requestAssist() {
-    guard assistEnabled else { return }
-    let options =
-      [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-    _ = AXIsProcessTrustedWithOptions(options)
-    updateAccess()
+    #if !QA_PILOT && !QA_SMOKE && !QA_BENCH && !QA_DRAG
+      guard assistEnabled, !trusted else { return }
+      let options =
+        [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+      _ = AXIsProcessTrustedWithOptions(options)
+      updateAccess()
+    #endif
+  }
+  @objc func openAccessSettings() {
+    #if !QA_PILOT && !QA_SMOKE && !QA_BENCH && !QA_DRAG
+      guard assistEnabled, !trusted else { return }
+      let url = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+      if !NSWorkspace.shared.open(url) { requestAssist() }
+    #endif
   }
   @objc func addPreset(_ b: NSButton) {
     guard let preset = SourcePreset(rawValue: b.tag), let url = preset.folder else { return }
@@ -330,6 +398,11 @@ extension App {
   }
   @objc func addFolder() { choose(nil) }
   @objc func renew(_ b: NSButton) { choose(b.tag) }
+  @objc func toggleSubfolders(_ b: NSButton) {
+    guard grants.indices.contains(b.tag) else { return }
+    grants[b.tag].includesSubfolders = b.state == .on
+    apply()
+  }
   @objc func pause(_ b: NSButton) {
     grants[b.tag].enabled.toggle()
     apply()
@@ -351,14 +424,18 @@ extension App {
       p.allowsMultipleSelection = i == nil && initial == nil
       if let initial { p.directoryURL = initial }
       p.prompt = L("Add Folder")
-      p.message = L(
-        "Only files directly inside these folders appear. Pause or remove a folder at any time.")
+      p.message = L("Choose a folder for suggestions.")
+      let nested = NSButton(checkboxWithTitle: L("Include subfolders"), target: nil, action: nil)
+      nested.state = (i.map { grants[$0].includesSubfolders } ?? true) ? .on : .off
+      nested.sizeToFit()
+      p.accessoryView = nested
+      p.isAccessoryViewDisclosed = true
       let parent: NSWindow = hasSettings ? settings : panel
       p.beginSheetModal(for: parent) { r in
         guard r == .OK else { return }
         var failed = false
         for url in p.urls {
-          guard let g = Grant(url),
+          guard let g = Grant(url, includesSubfolders: nested.state == .on),
             !self.grants.enumerated().contains(where: { $0.offset != i && $0.element.key == g.key })
           else {
             failed = true
@@ -397,9 +474,10 @@ extension App {
       guard r == .alertSecondButtonReturn else { return }
       if reset {
         self.grants = []
-        for key in ["sources", "compare", "welcomed", "hot", "safariAssist", "chromeAssist"] {
+        for key in FirstRun.preferenceKeys {
           defaults.removeObject(forKey: key)
         }
+        self.updates.reset()
         self.updateAccess()
         self.register()
       }

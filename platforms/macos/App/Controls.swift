@@ -14,6 +14,16 @@ func label(
   f.maximumNumberOfLines = 1
   return f
 }
+// NSTextField places text at the top of an oversized frame. Size the line
+// to its font before centering it against icons, keycaps and other controls.
+extension NSTextField {
+  func centerLine(x: CGFloat, y: CGFloat, width: CGFloat) {
+    let h =
+      cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: width, height: 60)).height
+      ?? intrinsicContentSize.height
+    frame = CGRect(x: x, y: y - h / 2, width: width, height: h)
+  }
+}
 @discardableResult func button(
   _ text: String, _ target: AnyObject, _ action: Selector, _ icon: String? = nil
 ) -> NSButton {
@@ -42,7 +52,22 @@ extension NSView {
   }
   func reset() { subviews.forEach { $0.removeFromSuperview() } }
 }
-final class Glass: NSView {
+// Catch the end of a hover even when the pointer leaves through the header.
+// Only track our own view, with no system-wide mouse monitor.
+class PanelSurface: NSView {
+  var onPointerExit: (() -> Void)? {
+    didSet {
+      if oldValue == nil && onPointerExit != nil {
+        addTrackingArea(
+          NSTrackingArea(
+            rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self))
+      }
+    }
+  }
+  override func mouseExited(with event: NSEvent) { onPointerExit?() }
+}
+final class Glass: PanelSurface {
   override var isFlipped: Bool { true }
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -103,48 +128,44 @@ func pathLabel(_ f: File, among rows: [Candidate]) -> String {
   }
   return url.path
 }
-func age(_ row: Candidate) -> String {
+func age(_ row: Candidate, compact: Bool = false) -> String {
   let d = Date(timeIntervalSince1970: Double(row.pick.recentAt) / 1000)
   let dt = Int(-d.timeIntervalSinceNow)
   let when: String
   switch dt {
   case ..<60: when = L("just now")
-  case ..<3600: when = L("%ld min ago", dt / 60)
-  case ..<86400: when = L("%ld hr ago", dt / 3600)
-  default: when = d.formatted(.dateTime.month(.abbreviated).day().year())
+  case ..<3600: when = compact ? L("%ldm ago", dt / 60) : L("%ld min ago", dt / 60)
+  case ..<86400: when = compact ? L("%ldh ago", dt / 3600) : L("%ld hr ago", dt / 3600)
+  default:
+    if compact && Calendar.current.isDate(d, equalTo: Date(), toGranularity: .year) {
+      return d.formatted(.dateTime.month(.abbreviated).day())
+    }
+    when = d.formatted(.dateTime.month(.abbreviated).day().year())
   }
+  if compact { return when }
   return row.pick.reasons.contains("observed") ? L("Added %@", when) : L("Modified %@", when)
 }
 final class Row: NSView, NSDraggingSource {
   let item: Candidate
+  private let face: FileFace
+  override var isFlipped: Bool { true }
   let selected: Bool
   var choose: (() -> Void)?, authorize: (() -> Bool)?, finish: ((NSDragOperation) -> Void)?,
     preview: (() -> Void)?
   var hover = false, down: NSEvent?
   init(_ item: Candidate, _ selected: Bool, _ source: String, _ width: CGFloat) {
+    face = FileFace(item, folder: source)
     self.item = item
     self.selected = selected
     super.init(frame: CGRect(x: 0, y: 0, width: width, height: 60))
     let f = item.file
-    let symbol =
-      f.kind == "pdf" ? "doc.richtext.fill" : f.kind == "image" ? "photo.fill" : "doc.fill"
-    let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)!)
-    icon.symbolConfiguration = .init(pointSize: 27, weight: .medium)
-    icon.contentTintColor =
-      f.kind == "pdf" ? .systemRed : f.kind == "image" ? .systemTeal : .systemBlue
-    place(icon, 11, 10, 36, 40)
-    let name = label(f.name, 14, .medium)
-    let size = ByteCountFormatter.string(fromByteCount: f.stamp.size, countStyle: .file)
-    let badge = label(size, 11, .regular, .secondaryLabelColor)
-    badge.alignment = .right
-    let info = source + "  ·  " + age(item)
-    place(name, 56, 30, width - 142, 21)
-    place(badge, width - 83, 31, 69, 17)
-    place(label(info, 12, .regular, .secondaryLabelColor), 56, 9, width - 68, 18)
-    toolTip = f.url.path + "\n" + L("Click to select, drag to copy, double-click to preview")
+    toolTip = [
+      f.url.path, face.detail + " · " + face.size,
+      L("Click to select, drag to copy, double-click to preview"),
+    ].joined(separator: "\n")
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
-    setAccessibilityLabel(L("%@, %@, %@", f.name, info, size))
+    setAccessibilityLabel(L("%@, %@, %@", f.name, face.detail, face.size))
     setAccessibilitySelected(selected)
     setAccessibilityHelp(L("Press Space to preview or Return to show in Finder."))
   }
@@ -152,6 +173,10 @@ final class Row: NSView, NSDraggingSource {
   override func accessibilityPerformPress() -> Bool {
     choose?()
     return true
+  }
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    addCursorRect(visibleRect, cursor: .openHand)
   }
   override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
   override func updateTrackingAreas() {
@@ -171,12 +196,7 @@ final class Row: NSView, NSDraggingSource {
     needsDisplay = true
   }
   override func draw(_ dirtyRect: NSRect) {
-    let bg =
-      selected
-      ? NSColor.controlAccentColor.withAlphaComponent(0.15)
-      : NSColor.labelColor.withAlphaComponent(hover ? 0.09 : 0.035)
-    bg.setFill()
-    NSBezierPath(roundedRect: bounds, xRadius: 11, yRadius: 11).fill()
+    face.draw(in: bounds, state: selected ? .selected : .idle, hover: hover)
   }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) { down = event }
@@ -195,11 +215,9 @@ final class Row: NSView, NSDraggingSource {
     down = nil
     guard authorize?() == true else { return }
     let drag = NSDraggingItem(pasteboardWriter: item.file.url as NSURL)
-    let image =
-      (subviews.first as? NSImageView)?.image ?? NSImage(size: NSSize(width: 32, height: 32))
     let point = convert(start.locationInWindow, from: nil)
     drag.setDraggingFrame(
-      CGRect(x: point.x - 18, y: point.y - 18, width: 36, height: 36), contents: image)
+      CGRect(x: point.x - 18, y: point.y - 18, width: 36, height: 36), contents: face.icon)
     let session = beginDraggingSession(with: [drag], event: start, source: self)
     session.animatesToStartingPositionsOnCancelOrFail = true
   }

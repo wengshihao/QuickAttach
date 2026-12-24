@@ -4,7 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p dist .local
-if (( $# > 1 )); then echo "usage: scripts/package [path/to/QuickAttach.app]" >&2; exit 2; fi
+sign_update=0
+if [[ ${1:-} == --signed-update ]]; then sign_update=1; shift; fi
+if (( $# > 1 )); then echo "usage: scripts/package [--signed-update] [path/to/QuickAttach.app]" >&2; exit 2; fi
 work=$(mktemp -d "$PWD/.local/pack.XXXXXXXX")
 mounted=0
 cleanup() {
@@ -49,6 +51,19 @@ mounted=0
 ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "$work/$base.zip"
 ditto -x -k "$work/$base.zip" "$work/unzipped"
 verify_copy "$work/unzipped/QuickAttach.app"
+if (( sign_update )); then
+  # Only sign the byte-for-byte checked ZIP. Keep each release's feed
+  # with its artifacts, away from unsigned builds and previous releases.
+  scripts/update-sign "$work/$base.zip" "$work/QuickAttach-update.json"
+  out="dist/v$version"
+  mkdir -p "$out"
+  sums="QuickAttach-$version-SHA256SUMS.txt"
+  (cd "$work" && shasum -a 256 "$base.dmg" "$base.zip" QuickAttach-update.json > "$sums")
+  mv "$work/$base.dmg" "$work/$base.zip" "$work/QuickAttach-update.json" "$work/$sums" "$out/"
+  (cd "$out" && shasum -a 256 -c "$sums")
+  echo "Release assets: $out"
+  exit 0
+fi
 (cd "$work" && shasum -a 256 "$base.dmg" "$base.zip" > "$base.sha256")
 mv "$work/$base.dmg" "$work/$base.zip" "$work/$base.sha256" dist/
 (cd dist && shasum -a 256 -c "$base.sha256")

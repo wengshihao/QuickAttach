@@ -26,7 +26,7 @@ func runBench(_ app: App) {
   let prior = app.index.update
   app.index.update = { rows, err, epoch, origin, explicit in
     prior?(rows, err, epoch, origin, explicit)
-    guard !started, rows.count == 5 else { return }
+    guard !started, rows.count >= Placement.visibleCount else { return }
     started = true
     report("index_ms", (timer() - start) * 1000)
     report("before_ui_bytes", physical())
@@ -36,7 +36,7 @@ func runBench(_ app: App) {
         app.hot.perform()
         app.panel.displayIfNeeded()
         CATransaction.flush()
-        precondition(app.current.count == 5)
+        precondition(app.current.count == rows.count)
         if i > 0 { report("handler_ms", (timer() - before) * 1000) }
         app.previous = nil
         app.dismiss()

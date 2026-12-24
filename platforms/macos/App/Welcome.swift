@@ -1,7 +1,6 @@
 import AppKit
 
-// All three choices open the system picker. Nothing is indexed on first run
-// until the user explicitly accepts a folder there.
+// Manual setup is also available after skipping or removing all sources.
 private final class FolderButton: NSButton {
   private var inside = false { didSet { needsDisplay = true } }
   private var area: NSTrackingArea?
@@ -51,16 +50,19 @@ extension App {
   func emptyState() {
     let first = grants.isEmpty
     let paused = !first && grants.allSatisfy { !$0.enabled }
+    let shallow = errors.isEmpty && grants.contains { $0.enabled && !$0.includesSubfolders }
     let heading =
       first
-      ? L("Where do you save files?")
+      ? L("Choose your folders")
       : paused ? L("All folders are paused") : L("No recent files yet")
     let detail =
       first
-      ? L("Pick a folder to start. Subfolders stay private.")
+      ? L("Then drag recent files into chats or websites.")
       : paused
         ? L("Resume a folder in Settings to see its files.")
-        : L("Check folder access or press ⌘R to refresh.")
+        : shallow
+          ? L("Check Subfolders in Settings to include nested files.")
+          : L("Check folder access or press ⌘R to refresh.")
     glass.place(label(heading, 19, .semibold), 20, 59, 370, 28)
     glass.place(label(detail, 13, .regular, .secondaryLabelColor), 20, 90, 370, 22)
     if first {

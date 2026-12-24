@@ -30,11 +30,12 @@
 
 ## One list across folders
 
-Add Downloads, Desktop, and the folders you export to. QuickAttach brings recent files together in one list and leaves the originals where they are.
+Scroll through up to 100 recent files from Downloads, Desktop, and your project folders. The originals stay where you saved them.
 
-- **Find what just arrived.** QuickAttach notices when a file lands in a folder. A PDF you download today can appear near the top even if it was edited last year.
-- **Check before you send.** See the folder, time, and size at a glance. Press Space to preview the file.
-- **Attach a screenshot without saving it first.** Paste it into QuickAttach and drag the resulting PNG into a chat or upload form.
+- **Find the file you just edited.** Save a spreadsheet several folders deep and the list refreshes automatically. A PDF you downloaded today can surface even if it was edited last year.
+- **Keep your preferred view.** In Safari and Chrome, suggestions move with the file picker, switching sides or fitting into a horizontal strip. Icons, List, and Columns all work.
+- **Check before you send.** Right-click a suggestion to preview it or show it in Finder. In Recent Files, press Space to preview or Return to reveal the file.
+- **Drag a screenshot straight into chat.** Paste an image into QuickAttach with <kbd>⌘V</kbd> and drag it out as a PNG attachment.
 
 ## Two files named Proposal.pdf. Which one do you send?
 
@@ -46,14 +47,16 @@ Press <kbd>⌘D</kbd> in Recent Files to compare the PDFs side by side. QuickAtt
 
 ## Get started
 
-[**Download for macOS**](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-arm64.dmg) · Apple silicon · macOS 14+ · [Installation guide](docs/guide.md#setup)
+[**Download for macOS**](https://github.com/wengshihao/QuickAttach/releases/download/v0.10.0/QuickAttach-0.10.0-arm64.dmg) · Apple silicon · macOS 14+ · [Installation guide](docs/guide.md#setup)
 
 > [!IMPORTANT]
 > **Apple can’t verify QuickAttach on first launch?** Click **Done**, then go to **System Settings → Privacy & Security → Security**. Find QuickAttach and click **Open Anyway**. Some versions show **Open** first.
 
-1. Open QuickAttach and click the paper clip in the menu bar to choose your folders.
-2. Press <kbd>⌥⇧A</kbd> in any app to open Recent Files. Drag a file into a window that accepts attachments.
-3. For upload suggestions, right-click the paper clip and enable Safari or Chrome in **Settings**.
+1. Drag QuickAttach to Applications and open it. Downloads, Desktop, and subfolders are preselected. Click **Get Started** and follow the prompts.
+2. Press <kbd>⌥⇧A</kbd> in any app and drag a file into a chat or website.
+3. Safari and Chrome are preselected. [Allow browser suggestions](docs/guide.md#turn-on-browser-suggestions), then click **Upload** to see your files beside the picker.
+
+**Upgrading from v0.9.0?** Quit QuickAttach and install this release manually once. Future releases offer **Update & Restart** inside the app. Existing folders keep their original scope. To include nested files, check **Subfolders** in Settings.
 
 Windows support is planned.
 

@@ -1,6 +1,66 @@
 import AppKit
 import Shared
 
+private func subfolderChecks(_ base: URL) throws {
+  let fm = FileManager.default
+  let path = base.appendingPathComponent("Tree", isDirectory: true)
+  let branch = path.appendingPathComponent("客户", isDirectory: true)
+  let leaf = branch.appendingPathComponent("Export", isDirectory: true)
+  try fm.createDirectory(at: leaf, withIntermediateDirectories: true)
+  try Data([1]).write(to: leaf.appendingPathComponent("Budget.xlsx"))
+  try Data([2]).write(to: path.appendingPathComponent("Report.pdf"))
+  let grant = Grant(path)!
+  let root = grant.resolve()!
+  let encoded = try JSONEncoder().encode(grant)
+  let restored = try JSONDecoder().decode(Grant.self, from: encoded)
+  precondition(restored.includesSubfolders)
+  var old = try JSONSerialization.jsonObject(with: encoded) as! JSON
+  old.removeValue(forKey: "subfolders")
+  let legacy = try JSONDecoder().decode(
+    Grant.self, from: JSONSerialization.data(withJSONObject: old))
+  precondition(!legacy.includesSubfolders && legacy.resolve() == root)
+  for name in [".secret", "Document.app", "Photo.download"] {
+    let skip = path.appendingPathComponent(name, isDirectory: true)
+    try fm.createDirectory(at: skip, withIntermediateDirectories: false)
+    try Data([3]).write(to: skip.appendingPathComponent("Private.txt"))
+  }
+  try fm.createSymbolicLink(at: path.appendingPathComponent("Outside"), withDestinationURL: base)
+  try fm.createSymbolicLink(at: branch.appendingPathComponent("Loop"), withDestinationURL: path)
+  let tree = FolderTree(root: root, otherRoots: [root.key])
+  func files(_ scope: FolderTree, _ recursive: Bool) -> [File] {
+    var result = [File]()
+    let complete = scope.visit(root, recursive: recursive, cancelled: { false }) { parent, url, _ in
+      result.append(File(source: parent, url: url)!)
+    }
+    precondition(complete)
+    return result
+  }
+  let rows = files(tree, true)
+  precondition(rows.map(\.name).sorted() == ["Budget.xlsx", "Report.pdf"])
+  let book = rows.first { $0.name == "Budget.xlsx" }!
+  precondition(files(tree, false).map(\.name) == ["Report.pdf"])
+  precondition(PickerRules.eligible(book, grants: [grant]))
+  precondition(!PickerRules.eligible(book, grants: [legacy]))
+  precondition(tree.directory(at: book.source.url.path) == book.source)
+  for suffix in ["/../", "/Outside", "/客户/Loop", "/.secret", "/Document.app", "-other"] {
+    precondition(tree.directory(at: root.url.path + suffix) == nil)
+  }
+  var paused = Grant(branch)!
+  paused.enabled = false
+  precondition(!PickerRules.eligible(book, grants: [grant, paused]))
+  let overlap = FolderTree(root: root, otherRoots: [root.key, paused.key])
+  precondition(files(overlap, true).map(\.name) == ["Report.pdf"])
+  precondition(overlap.directory(at: book.source.url.path) == nil)
+  // The leaf and workbook still have the same identities behind this link.
+  // The changed ancestor must invalidate the entire route.
+  let moved = base.appendingPathComponent("Moved", isDirectory: true)
+  try fm.moveItem(at: branch, to: moved)
+  try fm.createSymbolicLink(at: branch, withDestinationURL: moved)
+  precondition(Stamp.read(book.url) == book.stamp && !book.valid())
+  precondition(!PickerRules.matches(book.url, file: book))
+  precondition(files(tree, true).map(\.name) == ["Report.pdf"])
+}
+
 // Exercise identity and routing against real files without reading the user's sources.
 private func pickerChecks(_ root: URL) throws {
   let fm = FileManager.default
@@ -59,6 +119,12 @@ private func pickerChecks(_ root: URL) throws {
   precondition(PickerHost(bundle: "com.apple.Safari", app: "Safari.app") == .safari)
   precondition(PickerHost(bundle: "com.google.Chrome.helper", app: "Google Chrome.app") == nil)
   precondition(PickerHost(bundle: "com.google.Chrome", app: "Safari.app") == nil)
+  precondition(PickerPane.Kind(role: "AXList", identifier: "IconView") == .icons)
+  precondition(PickerPane.Kind(role: "AXOutline", identifier: "ListView") == .list)
+  precondition(PickerPane.Kind(role: "AXBrowser", identifier: "ColumnView") == .columns)
+  precondition(PickerPane.Kind(role: "AXOutline", identifier: "Sidebar") == nil)
+  precondition(PickerPane.Kind(role: "AXList", identifier: "ColumnView") == nil)
+  precondition(PickerPane.Kind(role: "AXWebArea", identifier: "IconView") == nil)
   // Both file and folder panels can expose a focused list and disabled OK.
   // Their second read must come after the complete safety interval.
   let deadline = PickerTiming.deadline(.safari, observedAt: 10)
@@ -143,19 +209,54 @@ func runSmoke(_ app: App) {
     CGRect(x: 0, y: 30, width: 1870, height: 1020),
     CGRect(x: -1728, y: 0, width: 1728, height: 1090),
   ]
-  let size = CGSize(width: 300, height: 247)
   func place(_ frame: CGRect) -> CGRect? {
-    Placement.side(of: frame, primaryHeight: 1080, visible: screens, size: size)
+    Placement.suggestions(
+      of: frame, primaryHeight: 1080, visible: screens, count: 3
+    )?.frame
   }
   let sheet = CGRect(x: 495, y: 331, width: 880, height: 448)
-  precondition(place(sheet) == CGRect(x: 1385, y: 502, width: 300, height: 247))
+  precondition(place(sheet) == CGRect(x: 1385, y: 505, width: 300, height: 244))
   precondition(place(sheet.offsetBy(dx: -1650, dy: -50))!.maxX < 0)
   precondition(place(sheet.offsetBy(dx: 490, dy: 0))!.maxX < sheet.minX + 490)
-  precondition(place(CGRect(x: -80, y: 100, width: 880, height: 448)) == nil)
-  precondition(place(CGRect(x: 5, y: 50, width: 1860, height: 980)) == nil)
-  precondition(place(CGRect(x: 50, y: 50, width: 100, height: 80)) == nil)
+  precondition(place(CGRect(x: -80, y: 100, width: 880, height: 448))!.minX == 810)
+  precondition(place(CGRect(x: -800, y: 100, width: 880, height: 448))!.maxX == -810)
+  precondition(place(CGRect(x: 5, y: 50, width: 1860, height: 980))!.minY > 138)
+  precondition(place(CGRect(x: 50, y: 50, width: 100, height: 80))!.minX == 160)
+  precondition(place(.zero) == nil && place(sheet.offsetBy(dx: 2000, dy: 0)) == nil)
   precondition(place(CGRect(x: 50, y: 40, width: 1800, height: 400))!.maxY < 640)
-  pass("AX placement, both sides, below, secondary display, clipped and undersized rejection")
+  precondition(place(CGRect(x: 50, y: 600, width: 1800, height: 400))!.minY > 480)
+  // Keep the panel visible through side, strip and overlay transitions, even
+  // when the native picker extends beyond the laptop's usable area.
+  let laptop = CGRect(x: 0, y: 60, width: 1280, height: 700)
+  for count in [1, 2, 3, 4, 5, 6, Catalog.recentLimit] {
+    for width: CGFloat in [600, 880, 900, 901, 1100, 1280, 1400] {
+      for height: CGFloat in [448, 484, 485, 700, 800] {
+        for offset: CGFloat in [-100, 0, 100] {
+          let ax = CGRect(
+            x: 640 - width / 2 + offset, y: 390 - height / 2, width: width, height: height)
+          let controls = [ax.maxX - 240, ax.maxX - 120].map {
+            CGRect(x: $0, y: ax.maxY - 54, width: 104, height: 32)
+          }
+          let layout = Placement.suggestions(
+            of: ax, primaryHeight: 800, visible: [laptop], count: count, actionButtons: controls)!
+          for panel in [layout.frame, layout.alternate].compactMap({ $0 }) {
+            precondition(laptop.contains(panel))
+            let box = CGRect(
+              x: panel.minX, y: 800 - panel.maxY, width: panel.width, height: panel.height)
+            precondition(!controls.contains(where: { $0.intersects(box) }))
+            precondition(!ax.intersects(box) || layout.alternate != nil)
+            if width == 600 {
+              precondition(offset > 0 ? box.maxX < ax.minX : box.minX > ax.maxX)
+            }
+          }
+        }
+      }
+    }
+  }
+  pass("AX placement, four edges, overlay, straddling displays and offscreen rejection")
+  try! subfolderChecks(folder)
+  pass(
+    "Scope migration, paused subtree, hidden folders, packages, link loops and replaced ancestor")
   try! pickerChecks(folder)
   pass(
     "Safari / Chrome gates, directory picker rejection, deep routes, duplicate anchors, links and packages"
@@ -172,7 +273,7 @@ func runSmoke(_ app: App) {
       step = 1
       app.show()
       app.importImage(pb)
-      precondition(app.message.contains("未读取到"))
+      precondition(app.message == L("Check the clipboard and paste access."))
       pass("empty image request, first stable snapshot")
       try! Data([1]).write(to: source.appendingPathComponent("C.crdownload"))
       try! Data([1]).write(to: new, options: .atomic)

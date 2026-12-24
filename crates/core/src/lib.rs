@@ -208,7 +208,17 @@ impl Engine {
                     }
                 })
                 .then(b.recent_at.cmp(&a.recent_at))
-                .then(a.id.cmp(&b.id))
+                // Saves discovered in one filesystem batch share an observation
+                // time. Use the last write to distinguish them before the ID.
+                .then_with(|| {
+                    if c.policy == "recent-v2" {
+                        let modified = |item: &Item| self.entries[&item.id].file.mtime.min(c.now);
+                        modified(b).cmp(&modified(a))
+                    } else {
+                        std::cmp::Ordering::Equal
+                    }
+                })
+                .then_with(|| a.id.cmp(&b.id))
         });
         items.truncate(c.limit.unwrap_or(5));
         let mode = if c.trigger == "auto" && !c.verified {

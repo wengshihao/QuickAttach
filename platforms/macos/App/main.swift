@@ -3,7 +3,12 @@ import ApplicationServices
 import QuickLookUI
 import Shared
 
-let defaults = UserDefaults.standard
+#if QA_PREVIEW
+  let previewDomain = "app.quickattach.preview." + UUID().uuidString
+  let defaults = UserDefaults(suiteName: previewDomain)!
+#else
+  let defaults = UserDefaults.standard
+#endif
 let width: CGFloat = 410
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var status: NSStatusItem!
@@ -14,6 +19,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   let glass = Glass()
   let index = Index()
   lazy var attachment = Attachment(self)
+  lazy var updates = Updates(self)
+  var canInterruptForUpdate: Bool {
+    firstRun == nil && !dragging && !panel.isVisible && preview == nil && comparison == nil
+      && settingsWindow?.attachedSheet == nil && !attachment.choosingFile
+      && NSApp.modalWindow == nil
+  }
+  var firstRun: FirstRunPanel?
   func follows(_ host: PickerHost) -> Bool {
     #if QA_PILOT
       return host == .safari
@@ -44,6 +56,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         trusted = allowed
         logPicker(allowed ? "assist-on" : "assist-off")
         if allowed { attachment.start() } else { attachment.stop() }
+        firstRun?.refresh()
         if hasSettings { drawSettings() }
       }
       if !assistEnabled {
@@ -60,6 +73,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
   private var settingsWindow: NSWindow?
   var hasSettings: Bool { settingsWindow?.isVisible == true }
+  // A Settings window left behind the browser after granting access is fine.
+  // Keep the manual picker and our own modal sheets exclusive.
+  var canShowSuggestions: Bool {
+    !updates.installing && !panel.isVisible && settingsWindow?.attachedSheet == nil
+      && !latest.isEmpty
+  }
   var settings: NSWindow {
     if let settingsWindow { return settingsWindow }
     let settings = Palette(
@@ -93,6 +112,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     return settings
   }
   var preview: Palette?, ql: QLPreviewView?
+  private(set) var previewedSuggestion: File?
   var comparison: CompareWindow?
   var grants =
     (try? JSONDecoder().decode([Grant].self, from: defaults.data(forKey: "sources") ?? Data()))
@@ -103,14 +123,24 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   var session = "", epoch = 0
   var current = [Candidate](), latest = [Candidate](), errors = Set<String>()
   var selected: Int?
+  private var manualUntouched = false
+  private(set) weak var recentScroll: FileScrollView?
   var previous: NSRunningApplication?
   private var reuseRows: [Candidate] = []
   private var reuseExpiry: Timer?
   private var renderedAt = 0.0
-  private var normalHint = ""
-  var hint = label("", 12)
+  private let heading = label("QuickAttach", 16, .semibold)
+  private let mark = NSImageView()
+  private var clearMessage: DispatchWorkItem?
+  enum Tone { case info, success, warning }
+  private var tone = Tone.info
   var refreshButton: NSButton?
-  var message = ""
+  private(set) var message = "" {
+    didSet {
+      clearMessage?.cancel()
+      clearMessage = nil
+    }
+  }
   var selectedFile: File? {
     guard let selected, current.indices.contains(selected) else { return nil }
     return current[selected].file
@@ -143,24 +173,35 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     glass.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
     glass.layer?.cornerRadius = 19
     glass.layer?.masksToBounds = true
+    glass.onPointerExit = { [weak self] in
+      guard let self, self.panel.isVisible, self.canRefreshManual, self.shouldFollowChanges else {
+        return
+      }
+      self.refresh(followChanges: true)
+    }
     index.update = { [weak self] rows, errors, epoch, origin, explicit in
       guard let self, self.epoch == epoch else { return }
       if self.diagnostics && self.latest.isEmpty && !rows.isEmpty { self.logPicker("ready") }
       let changed = self.errors != errors
-      if changed || rows.map({ $0.file }) != self.latest.map({ $0.file }) { self.discardCache() }
+      let newFiles = !rows.elementsEqual(self.latest, by: { $0.file == $1.file })
+      if changed || newFiles { self.discardCache() }
       self.latest = rows
       self.errors = errors
-      self.attachment.sync()
+      if newFiles, let file = self.previewedSuggestion, !file.valid() {
+        self.closePreview()
+      }
+      if newFiles { self.attachment.sync() }
       if changed && self.hasSettings { self.drawSettings() }
       if self.panel.isVisible && origin == self.session {
-        if (self.current.isEmpty || explicit) && !self.dragging && self.preview == nil
-          && self.comparison == nil
-        {
-          self.refresh()
+        if self.canRefreshManual && (self.current.isEmpty || explicit || self.shouldFollowChanges) {
+          self.refresh(followChanges: self.manualUntouched && !explicit)
         } else {
           self.refreshButton?.isHidden = !self.dirty
           if self.dirty {
-            self.say(L("Files changed. Press ⌘R to refresh."))
+            self.say(
+              self.manualUntouched && self.canRefreshManual
+                ? L("Files changed. Move away to refresh.")
+                : L("Files changed. Press ⌘R to refresh."), .info, persistent: true)
             if let f = self.selectedFile, self.preview != nil && !f.valid() { self.closePreview() }
             if let comparison = self.comparison, comparison.files.contains(where: { !$0.valid() }) {
               comparison.close()
@@ -199,17 +240,49 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     #elseif QA_BENCH
       runBench(self)
     #else
-      configure()
-      updateAccess()
-      if !assistEnabled || grants.isEmpty { show() } else if !trusted { preferences() }
+      if FirstRun.needed(in: defaults) {
+        firstRun = FirstRunPanel(self)
+        firstRun?.present()
+      } else {
+        configure()
+        updateAccess()
+        if CommandLine.arguments.contains("--updated") {
+          if assistEnabled && !trusted && CommandLine.arguments.contains("--previously-trusted") {
+            preferences()
+          }
+        } else if !assistEnabled || grants.isEmpty || !trusted {
+          show()
+        }
+      }
+      updates.schedule()
     #endif
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
     if !panel.isVisible && !hasSettings { show() }
     return true
   }
+  func applyFirstRun(_ result: FirstRun.Result) {
+    do {
+      try result.save(in: defaults)
+    } catch {
+      say(L("Could not save your settings."), .warning, persistent: true)
+    }
+    grants = result.grants
+    configure()
+    updateAccess()
+  }
+  func canLeaveSetup() -> Bool {
+    if updates.installing { return false }
+    guard let firstRun else { return true }
+    if firstRun.result == nil {
+      firstRun.present()
+      return false
+    }
+    firstRun.close()
+    return true
+  }
   func maintenance() {
-    let ids = Set(current.map { $0.file.id })
+    let ids = Set(current.map { $0.file.id } + [previewedSuggestion?.id].compactMap { $0 })
     index.queue.async { self.store.clean(busy: ids) }
   }
   @objc func wake() { if !cleared { index.wake() } }
@@ -246,6 +319,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
         (L("About QuickAttach"), #selector(about)),
         (L("Quit QuickAttach"), #selector(quit)),
       ] {
+        if action == #selector(about), updates.enabled {
+          menu.addItem(
+            withTitle: L("Check for Updates…"), action: #selector(checkForUpdates),
+            keyEquivalent: ""
+          ).target = self
+        }
         menu.addItem(withTitle: text, action: action, keyEquivalent: "").target = self
       }
       status.menu = menu
@@ -260,13 +339,19 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     NSApp.orderFrontStandardAboutPanel(nil)
   }
   @objc func quit() {
+    guard !updates.installing else { return }
     accessTimer?.invalidate()
     attachment.stop()
     NSApp.terminate(nil)
   }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    updates.installing ? .terminateCancel : .terminateNow
+  }
   @objc func toggle() { if panel.isVisible { dismiss() } else { show() } }
   func show() {
-    guard panel.attachedSheet == nil, settingsWindow?.attachedSheet == nil else { return }
+    guard canLeaveSetup(), panel.attachedSheet == nil, settingsWindow?.attachedSheet == nil else {
+      return
+    }
     attachment.hide()
     if cleared { configure() }
     if let host = NSWorkspace.shared.frontmostApplication,
@@ -288,13 +373,14 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
       reuseExpiry?.invalidate()
       reuseExpiry = nil
       current = latest
+      recentScroll?.move(to: 0)
       selected = current.first?.pick.conflictGroup == nil ? 0 : nil
-      hint.stringValue = normalHint
-      hint.toolTip = normalHint
+      updateHeading()
       refreshButton?.isHidden = true
     } else {
       refresh()
     }
+    manualUntouched = true
     let screen =
       NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
     let b = screen.visibleFrame
@@ -325,23 +411,89 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if NSApp.isActive { previous?.activate(options: []) }
     previous = nil
   }
-  @objc func refresh() {
+  private var canRefreshManual: Bool {
+    !dragging && preview == nil && comparison == nil && panel.attachedSheet == nil
+  }
+  private var shouldFollowChanges: Bool {
+    manualUntouched && dirty && !panel.frame.contains(NSEvent.mouseLocation)
+      && recentScroll?.items.values.contains {
+        guard let row = $0 as? Row else { return false }
+        return row.down != nil || row.isAccessibilityFocused()
+      } != true
+  }
+  func refresh(followChanges: Bool = false) {
     guard !dragging else { return }
+    let anchor = followChanges ? recentScroll?.anchor(in: current) : nil
+    manualUntouched = followChanges
     current = latest
     selected = current.isEmpty || current.first?.pick.conflictGroup != nil ? nil : 0
     message = ""
-    render()
+    render(position: anchor?.restored(in: current) ?? 0)
   }
-  func say(_ s: String) {
+  @objc func reloadFiles() {
+    guard !dragging else { return }
+    refresh(followChanges: true)
+    index.reconcile(full: true)
+  }
+  func say(_ s: String, _ style: Tone = .warning, persistent: Bool = false) {
     message = s
-    hint.stringValue = s
-    hint.toolTip = s
+    tone = style
+    updateHeading()
+    if panel.isVisible && NSWorkspace.shared.isVoiceOverEnabled {
+      NSAccessibility.post(
+        element: panel, notification: .announcementRequested,
+        userInfo: [
+          .announcement: s, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+        ])
+    }
+    guard !persistent else { return }
+    let clear = DispatchWorkItem { [weak self] in
+      self?.message = ""
+      self?.updateHeading()
+    }
+    clearMessage = clear
+    DispatchQueue.main.asyncAfter(deadline: .now() + (style == .success ? 2 : 5), execute: clear)
   }
-  func render() {
+
+  private let headerCenter: CGFloat = 26
+  private let listInset: CGFloat = 12
+  private var columns: FileColumns { FileColumns(width: width - listInset * 2, large: true) }
+
+  private func updateHeading() {
+    let fallback =
+      !errors.isEmpty
+      ? L("Folder unavailable. Check Settings.")
+      : (selectedFile?.temporary == true ? L("Temporary PNG · Kept at least 24 hours") : "")
+    let status = message.isEmpty ? fallback : message
+    let idle = status.isEmpty
+    let kind = message.isEmpty ? (errors.isEmpty ? Tone.info : .warning) : tone
+    let symbol: String
+    let tint: NSColor
+    switch kind {
+    case .info: (symbol, tint) = (idle ? "paperclip" : "info.circle", .systemTeal)
+    case .success: (symbol, tint) = ("checkmark.circle.fill", .systemGreen)
+    case .warning: (symbol, tint) = ("exclamationmark.triangle.fill", .systemOrange)
+    }
+    mark.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    mark.symbolConfiguration = .init(pointSize: idle ? 17 : 15, weight: .semibold)
+    mark.contentTintColor = tint
+    heading.stringValue = idle ? "QuickAttach" : status
+    heading.font = .systemFont(ofSize: idle ? 16 : 12, weight: idle ? .semibold : .medium)
+    heading.maximumNumberOfLines = idle ? 1 : 2
+    heading.lineBreakMode = .byWordWrapping
+    let start = current.isEmpty ? 45 : listInset + columns.textStart - 2
+    heading.centerLine(x: start, y: headerCenter, width: (idle ? 196 : 285) - start)
+    heading.toolTip = idle ? nil : status
+    recentScroll?.showsRange = idle
+    recentScroll?.rangeLabel.centerLine(x: dirty ? 200 : 238, y: headerCenter, width: 84)
+  }
+
+  func render(position: CGFloat = 0) {
     discardCache()
     renderedAt = ProcessInfo.processInfo.systemUptime
+    let shown = min(current.count, Placement.visibleCount)
     let height: CGFloat =
-      current.isEmpty ? (grants.isEmpty ? 310 : 242) : CGFloat(current.count) * 64 + 166
+      current.isEmpty ? (grants.isEmpty ? 310 : 242) : CGFloat(shown) * 64 + 112
     let top = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
     panel.setContentSize(NSSize(width: width, height: height))
     if panel.isVisible, let area = panel.screen?.visibleFrame {
@@ -351,100 +503,112 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
           y: min(area.maxY, max(area.minY + height, top.y))))
     }
     glass.reset()
-    let mark = NSImageView(
-      image: NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)!)
-    mark.symbolConfiguration = .init(pointSize: 17, weight: .semibold)
-    mark.contentTintColor = .systemTeal
-    glass.place(mark, 16, 14, 24, 25)
-    glass.place(label("QuickAttach", 16, .semibold), 45, 15, 148, 24)
-    let reload = glyph(L("Refresh ⌘R"), "arrow.clockwise", self, #selector(refresh))
+    let markX = current.isEmpty ? 28 : listInset + columns.iconCenter
+    glass.place(mark, markX - 12, headerCenter - 13, 24, 26)
+    glass.addSubview(heading)
+    let reload = glyph(L("Refresh ⌘R"), "arrow.clockwise", self, #selector(reloadFiles))
     reload.isHidden = !dirty
     refreshButton = reload
-    glass.place(reload, 288, 12, 32, 30)
-    glass.place(glyph(L("Settings ⌘,"), "gearshape", self, #selector(preferences)), 326, 12, 32, 30)
-    glass.place(glyph(L("Close Esc"), "xmark", self, #selector(dismiss)), 364, 12, 30, 30)
+    glass.place(reload, 288, headerCenter - 15, 32, 30)
+    glass.place(
+      glyph(L("Settings ⌘,"), "gearshape", self, #selector(preferences)), 326, headerCenter - 15,
+      32, 30)
+    glass.place(
+      glyph(L("Close Esc"), "xmark", self, #selector(dismiss)), 363, headerCenter - 15, 30, 30)
     var y: CGFloat = 52
     if current.isEmpty {
       emptyState()
-    }
-    for (i, c) in current.enumerated() {
-      let row = Row(c, selected == i, pathLabel(c.file, among: current), width - 24)
-      row.choose = { [weak self] in self?.select(i) }
-      row.preview = { [weak self] in self?.peek() }
-      row.authorize = { [weak self] in
-        guard let self, self.resolve(c.file, retain: true) else { return false }
-        self.dragging = true
-        return true
-      }
-      row.finish = { [weak self] op in
-        guard let self else { return }
-        self.dragging = false
-        #if QA_DRAG
-          print("source ended", op.rawValue)
-          fflush(stdout)
-        #endif
-        if op.contains(.copy) {
-          try? self.store.retainFile(c.file)
-          self.dismiss()
-        } else {
-          self.say(L("Drop canceled. You can try again."))
-        }
-      }
-      glass.place(row, 12, y, width - 24, 60)
-      y += 64
-    }
-    if !current.isEmpty {
-      let see = button(L("Preview"), self, #selector(peek), "eye")
-      see.isEnabled = selected != nil
-      glass.place(see, 12, y + 3, 94, 30)
-      let reveal = button(L("Finder"), self, #selector(finder), "folder")
-      reveal.toolTip = L("Show in Finder ↩")
-      reveal.isEnabled = selected != nil
-      glass.place(reveal, 106, y + 3, 79, 30)
-      let copy = glyph(L("Copy Path ⌘C"), "doc.on.doc", self, #selector(copyPath))
-      copy.isEnabled = selected != nil
-      glass.place(copy, 187, y + 4, 30, 28)
-      if let f = selectedFile, f.temporary {
-        glass.place(button(L("Save Copy…"), self, #selector(saveCopy)), 222, y + 3, 98, 30)
-        glass.place(
-          glyph(L("Remove from List"), "minus.circle", self, #selector(removePaste)), 325, y + 3,
-          30, 30)
-      } else if pair != nil {
-        let b = button(L("Compare PDFs…"), self, #selector(compare), "rectangle.split.2x1")
-        glass.place(b, 237, y + 3, 160, 30)
-      }
-      y += 40
     } else {
-      y = grants.isEmpty ? 252 : 184
+      let scroll = FileScrollView()
+      recentScroll = scroll
+      glass.addSubview(scroll)
+      glass.addSubview(scroll.rangeLabel)
+      scroll.arrange(
+        frame: CGRect(
+          x: listInset, y: y, width: width - 2 * listInset, height: CGFloat(shown) * 64 - 4),
+        count: current.count, horizontal: false, rowHeight: 60, gap: 4)
+      scroll.bind(position: position) { [weak self, current, selected] i, rowWidth in
+        let c = current[i]
+        let row = Row(c, selected == i, pathLabel(c.file, among: current), rowWidth)
+        row.choose = { [weak self] in self?.select(i) }
+        row.preview = { [weak self] in self?.peek() }
+        row.authorize = { [weak self] in
+          guard let self, self.resolve(c.file, retain: true) else { return false }
+          self.manualUntouched = false
+          self.dragging = true
+          return true
+        }
+        row.finish = { [weak self] op in
+          guard let self else { return }
+          self.dragging = false
+          #if QA_DRAG
+            print("source ended", op.rawValue)
+            fflush(stdout)
+          #endif
+          if op.contains(.copy) {
+            try? self.store.retainFile(c.file)
+            self.dismiss()
+          } else {
+            self.say(L("Drop canceled"), .info)
+          }
+        }
+        return row
+      }
+      if scroll.canScroll { scroll.flashScrollers() }
+      y += CGFloat(shown) * 64
     }
-    let line = NSBox()
-    line.boxType = .separator
-    glass.place(line, 16, y, width - 32, 1)
-    let paste = button(L("Paste Image"), self, #selector(pasteImage), "clipboard")
-    paste.toolTip = L("⌘V · Saves a temporary PNG for at least 24 hours")
-    glass.place(paste, 12, y + 12, 116, 32)
-    hint = label("", 12, .regular, .secondaryLabelColor)
-    glass.place(hint, 137, y + 19, width - 149, 20)
-    let normal =
-      selectedFile?.temporary == true
-      ? L("Temporary PNG · Kept at least 24 hours")
-      : current.isEmpty
-        ? L("⌘V · Clipboard read only on paste")
-        : selected == nil
-          ? L("Similar files · Select or compare") : L("Drag to copy · Space to preview")
-    hint.stringValue =
-      message.isEmpty
-      ? (errors.isEmpty ? normal : L("Folder unavailable. Check Settings.")) : message
-    hint.toolTip = hint.stringValue
-    normalHint = hint.stringValue
+    if current.isEmpty { y = grants.isEmpty ? 252 : 184 }
+    renderToolbar(at: y)
+    updateHeading()
     panel.invalidateShadow()
   }
+  private func renderToolbar(at y: CGFloat) {
+    let line = NSBox()
+    line.boxType = .separator
+    glass.place(line, 18, y + 3, width - 36, 1)
+    let temporary = selectedFile?.temporary == true
+    let hasPair = pair != nil
+    let compact = temporary || hasPair
+    var actions: [FileActionButton] = []
+    func item(
+      _ title: String?, _ icon: String?, _ action: Selector, key: String? = nil,
+      help: String? = nil, requiresSelection: Bool = false
+    ) {
+      let b = FileActionButton(
+        title: title, icon: icon, key: key, help: help ?? title ?? "",
+        target: self, action: action, enabled: !requiresSelection || selected != nil)
+      actions.append(b)
+    }
+    item(
+      compact ? nil : L("Paste Image"), "clipboard", #selector(pasteImage),
+      key: current.isEmpty ? "⌘V" : nil,
+      help: L("Paste Image") + " · " + L("⌘V · Saves a temporary PNG for at least 24 hours"))
+    if !current.isEmpty {
+      item(
+        L("Preview"), nil, #selector(peek), key: L("Space"), help: L("Preview · Space"),
+        requiresSelection: true)
+      item(
+        compact ? L("Finder") : L("Show in Finder"), nil, #selector(finder),
+        key: "↩", help: L("Show in Finder ↩"), requiresSelection: true)
+      item(nil, "doc.on.doc", #selector(copyPath), help: L("Copy Path ⌘C"), requiresSelection: true)
+      if temporary {
+        item(L("Save Copy…"), nil, #selector(saveCopy))
+        item(nil, "minus.circle", #selector(removePaste), help: L("Remove from List"))
+      } else if hasPair {
+        item(L("Compare PDFs…"), "rectangle.split.2x1", #selector(compare))
+      }
+    }
+    FileActionButton.arrange(actions, in: glass, centerY: (y + 4 + glass.bounds.height) / 2)
+  }
+
   func select(_ i: Int) {
     guard current.indices.contains(i), !dragging else { return }
+    manualUntouched = false
     selected = i
     message = ""
-    render()
-    if let view = glass.subviews.compactMap({ $0 as? Row }).first(where: { $0.selected }) {
+    render(position: recentScroll?.position ?? 0)
+    recentScroll?.reveal(i)
+    if let view = recentScroll?.items[i] as? Row {
       NSAccessibility.post(element: view, notification: .selectedChildrenChanged)
     }
   }
@@ -457,28 +621,38 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
       case ",": preferences()
       case "v": pasteImage()
       case "c": copyPath()
-      case "r":
-        refresh()
-        index.wake()
+      case "r": reloadFiles()
       case "w": dismiss()
       case "d": compare()
       case "o": addFolder()
       default: return false
       }
     } else {
+      // After wheel scrolling, keyboard navigation starts in the visible
+      // page rather than jumping to an offscreen selection.
+      let page = Placement.visibleCount
+      let first = min(max(0, current.count - page), Int((recentScroll?.position ?? 0).rounded()))
+      let last = min(first + page - 1, current.count - 1)
+      let cursor = selected.flatMap { $0 >= first && $0 <= last ? $0 : nil }
       if e.modifierFlags.intersection([.control, .option, .shift]).isEmpty,
-        let number = Int(e.charactersIgnoringModifiers ?? ""), (1...5).contains(number),
-        current.indices.contains(number - 1)
+        let number = Int(e.charactersIgnoringModifiers ?? ""), (1...page).contains(number),
+        current.indices.contains(first + number - 1)
       {
-        select(number - 1)
+        select(first + number - 1)
         return true
       }
       switch e.keyCode {
       case 53: dismiss()
       case 49: peek()
       case 36, 76: finder()
-      case 125: select(min((selected ?? -1) + 1, current.count - 1))
-      case 126: select(max(0, (selected ?? current.count) - 1))
+      case 115: select(0)
+      case 119: select(current.count - 1)
+      case 116, 121:
+        let shift = e.keyCode == 116 ? -page : page
+        recentScroll?.move(to: CGFloat(first + shift))
+        select(min(current.count - 1, max(0, (cursor ?? first) + shift)))
+      case 125: select(min((cursor ?? (first - 1)) + 1, current.count - 1))
+      case 126: select(max(0, (cursor ?? (last + 1)) - 1))
       default: return false
       }
     }
@@ -488,7 +662,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     guard PickerRules.eligible(f, grants: grants), f.valid()
     else {
       say(L("File changed or unavailable. Press ⌘R."))
-      index.wake()
+      index.reconcile()
       return false
     }
     if retain {
@@ -502,19 +676,29 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   @objc func finder() {
     if let f = selectedFile, resolve(f, retain: true) {
       dismiss()
-      NSWorkspace.shared.activateFileViewerSelecting([f.url])
+      revealInFinder(f)
     }
+  }
+  #if QA_PREVIEW
+    var testReveal: ((URL) -> Void)?
+  #endif
+  func revealInFinder(_ file: File) {
+    #if QA_PREVIEW
+      testReveal?(file.url)
+    #else
+      NSWorkspace.shared.activateFileViewerSelecting([file.url])
+    #endif
   }
   @objc func copyPath() {
     if let f = selectedFile, resolve(f, retain: true) {
       NSPasteboard.general.clearContents()
-      say(
-        NSPasteboard.general.setString(f.url.path, forType: .string)
-          ? L("Path copied") : L("Could not copy path"))
+      let copied = NSPasteboard.general.setString(f.url.path, forType: .string)
+      say(copied ? L("Path copied") : L("Could not copy path"), copied ? .success : .warning)
     }
   }
   @objc func pasteImage() { importImage(.general) }
   func importImage(_ pb: NSPasteboard) {
+    manualUntouched = false
     guard
       let type = pb.availableType(from: [.png, .tiff, .init("public.jpeg"), .init("public.heic")]),
       let data = pb.data(forType: type)
@@ -524,7 +708,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     let token = session
     let e = epoch
-    say(L("Creating temporary PNG…"))
+    say(L("Creating temporary PNG…"), .info)
     DispatchQueue.global(qos: .userInitiated).async {
       let result = Result { try self.store.make(data) }
       DispatchQueue.main.async {
@@ -547,18 +731,29 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
       if r == .OK, let target = p.url, self.resolve(f) {
         do {
           try FileManager.default.copyItem(at: f.url, to: target)
-          self.say(L("Copy saved"))
+          self.say(L("Copy saved"), .success)
         } catch { self.say(L("Could not save. Try another name.")) }
       }
     }
   }
   @objc func peek() {
+    manualUntouched = false
     guard preview == nil, comparison == nil, let f = selectedFile, resolve(f) else { return }
-    let b = panel.screen?.visibleFrame ?? NSScreen.main!.visibleFrame
+    previewFile(f)
+  }
+  func previewFile(_ f: File, alongside picker: NSPanel? = nil) {
+    guard preview == nil, comparison == nil else { return }
+    let b = (picker ?? panel).screen?.visibleFrame ?? NSScreen.main!.visibleFrame
+    var style: NSWindow.StyleMask = [.titled, .closable, .resizable]
+    if picker != nil { style.insert(.nonactivatingPanel) }
     let win = Palette(
       contentRect: NSRect(
         x: 0, y: 0, width: min(720, b.width - 80), height: min(780, b.height - 120)),
-      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+      styleMask: style, backing: .buffered, defer: false)
+    if picker != nil {
+      previewedSuggestion = f
+      win.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    }
     win.title = f.name
     win.level = .floating
     win.delegate = self
@@ -579,8 +774,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
       }
       return false
     }
-    win.center()
-    win.makeKeyAndOrderFront(nil)
+    win.setFrameOrigin(NSPoint(x: b.midX - win.frame.width / 2, y: b.midY - win.frame.height / 2))
+    #if !QA_PREVIEW
+      win.makeKeyAndOrderFront(nil)
+    #endif
   }
   func closePreview() { preview?.close() }
   func windowWillClose(_ notification: Notification) {
@@ -598,6 +795,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
       ql?.close()
       ql = nil
       preview = nil
+      if previewedSuggestion != nil {
+        previewedSuggestion = nil
+        DispatchQueue.main.async { [weak self] in self?.attachment.sync() }
+        return
+      }
       if panel.isVisible && !session.isEmpty {
         panel.makeKeyAndOrderFront(nil)
         if let f = selectedFile { _ = resolve(f) }
@@ -606,6 +808,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 }
 let application = NSApplication.shared
-let delegate = App()
-application.delegate = delegate
-application.run()
+#if QA_VIEW_CHECK
+  runPickerViewCheck()
+#else
+  let delegate = App()
+  application.delegate = delegate
+  application.run()
+#endif
