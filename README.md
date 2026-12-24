@@ -49,7 +49,7 @@ Press <kbd>⌘D</kbd> in Recent Files to compare the PDFs side by side. QuickAtt
 [**Download for macOS**](https://github.com/wengshihao/QuickAttach/releases/download/v0.9.0/QuickAttach-0.9.0-arm64.dmg) · Apple silicon · macOS 14+ · [Installation guide](docs/guide.md#setup)
 
 > [!IMPORTANT]
-> **Apple can’t verify QuickAttach on first launch?** Click **Done**. Only if you trust the source and [verify the download](docs/guide.md#first-launch), go to **System Settings → Privacy & Security → Security**. Find QuickAttach and click **Open Anyway**. Some versions show **Open** first.
+> **Apple can’t verify QuickAttach on first launch?** Click **Done**, then go to **System Settings → Privacy & Security → Security**. Find QuickAttach and click **Open Anyway**. Some versions show **Open** first.
 
 1. Open QuickAttach and click the paper clip in the menu bar to choose your folders.
 2. Press <kbd>⌥⇧A</kbd> in any app to open Recent Files. Drag a file into a window that accepts attachments.
