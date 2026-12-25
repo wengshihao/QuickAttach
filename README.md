@@ -32,7 +32,7 @@
 Scroll through up to 100 suggested files from Downloads, Desktop, and your project folders. The originals stay where you saved them.
 
 - **Find the file you just edited.** Save a spreadsheet several folders deep and the list refreshes automatically. A PDF you downloaded today can surface even if it was edited last year.
-- **Organize without switching folders.** In the development build, drag a side panel suggestion into the current Finder folder, a chat, or a file drop zone.
+- **Organize files without switching folders.** Open the destination in Finder and drag a file in from the side panel. Finder makes a copy and leaves the original in place.
 - **Keep your preferred view.** Suggestions move with the window, switching sides or fitting into a horizontal strip. Icons, List, and Columns all work.
 - **Check before you send.** Right-click a suggestion to preview it or show it in Finder. In Suggested Files, press Space to preview or Return to reveal the file.
 - **Drag a screenshot straight into chat.** Choose **Create PNG from Clipboard** in the **…** menu, then drag the file into the conversation.
@@ -47,7 +47,7 @@ Press <kbd>⌘D</kbd> in Suggested Files to compare the PDFs side by side. Quick
 
 ## Get started
 
-[**Download for macOS**](https://github.com/wengshihao/QuickAttach/releases/download/v0.12.0/QuickAttach-0.12.0-arm64.dmg) · Apple silicon · macOS 14+ · [Installation guide](docs/guide.md#setup)
+[**Download for macOS**](https://github.com/wengshihao/QuickAttach/releases/download/v0.13.0/QuickAttach-0.13.0-arm64.dmg) · Apple silicon · macOS 14+ · [Installation guide](docs/guide.md#setup)
 
 > [!IMPORTANT]
 > **Apple can’t verify QuickAttach on first launch?** Click **Done**, then go to **System Settings → Privacy & Security → Security**. Find QuickAttach and click **Open Anyway**. Some versions show **Open** first.
@@ -56,9 +56,11 @@ Press <kbd>⌘D</kbd> in Suggested Files to compare the PDFs side by side. Quick
 2. Press <kbd>⌥⇧A</kbd> in any app and drag a file into a chat or website.
 3. [Allow automatic suggestions](docs/guide.md#automatic-suggestions). New installations show suggestions in Finder and system file dialogs across apps by default.
 
-### [What's new in v0.12.0](https://github.com/wengshihao/QuickAttach/releases/tag/v0.12.0)
+### [What's new in v0.13.0](https://github.com/wengshihao/QuickAttach/releases/tag/v0.13.0)
 
-Suggestions appear faster in large folders, saved edits show up sooner, and long lists scroll more smoothly. Future update prompts give you a quick look at what's changed.
+Drag a suggestion straight from the side panel into Finder, a chat, or a website that accepts files. A single click still selects the file for you to confirm.
+
+We rebuilt QuickAttach in Rust, including file indexing, selection, and drag and drop. The interface still uses native AppKit controls, and long lists scroll more smoothly.
 
 Already on v0.10.0 or later? Right-click the paper clip in the menu bar, check for updates, and choose **Update & Restart**. Your settings stay in place. [Update guide](docs/guide.md#updates)
 

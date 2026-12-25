@@ -60,8 +60,8 @@ open "dist/QuickAttach Debug.app"
 
 ## 发布应用内更新
 
-1. 提升 `platforms/macos/Info.plist` 中的三段式版本号和整数构建号。两者都要大于上个稳定版。不要替换已发布版本的同名文件。
-2. 新建 [`docs/releases/<版本号>.json`](releases/0.12.0.json)，版本号不加 v。用一两句正向、具体的话说明用户更新后能获得什么。`en` 最多 110 个字符，`zh-Hans` 最多 45 个字符，均为单行纯文本。运行 `./scripts/test language` 预览两种语言的提醒。签名工具会拒绝缺失、空白或过长的摘要。
+1. 同步更新 `crates/desktop/Cargo.toml`、`Cargo.lock` 和 `platforms/macos/Info.plist` 的应用版本号，并递增 `CFBundleVersion`。版本号和构建号都要大于上个稳定版。不要替换已发布版本的同名文件。
+2. 新建 [`docs/releases/<版本号>.json`](releases/0.13.0.json)，版本号不加 v。用一两句正向、具体的话说明用户更新后能获得什么。`en` 最多 110 个字符，`zh-Hans` 最多 45 个字符，均为单行纯文本。运行 `./scripts/test language` 预览两种语言的提醒。签名工具会拒绝缺失、空白或过长的摘要。
 3. 在维护者的 Mac 上运行 `./scripts/update-sign --self-test`。签名工具通过钥匙串的 QuickAttach Update Signing 私钥签名，应用只带 `QAUpdatePublicKey` 公钥。保管好钥匙串备份。丢失密钥后，用户需手动安装可信的新版本。此签名独立于 Developer ID 和 Apple 公证。
 4. 运行 `./scripts/package --signed-update`。只在挂载 DMG、解压 ZIP 并核对内容后，才会对含中英文更新摘要、ZIP 的 SHA-256、大小、最低系统版本、应用标识及版本号的清单签名。普通 `./scripts/package` 仍需应用签名，但不签更新清单。`./scripts/package --rehearse` 完整演练签名与校验，随后清理临时发布文件，不覆盖正式版本。
 5. 在 GitHub 创建草稿，标签使用 `v<版本号>`。将 `dist/v<版本号>/` 下 DMG、ZIP、校验文件和 `QuickAttach-update.json` 原名上传到同一条 Release，确认无误后再设为最新稳定版。客户端使用 `releases/latest/download/QuickAttach-update.json`，根据验签后的版本号构造固定地址下载 ZIP。维护自己的分支时请改用自己的仓库、包标识和公钥。
