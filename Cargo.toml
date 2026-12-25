@@ -1,5 +1,11 @@
 [workspace]
-members = ["crates/core", "crates/bindings"]
+members = [
+    "crates/bindings",
+    "crates/core",
+    "crates/desktop",
+    "crates/distribution",
+    "tests/host-macos",
+]
 resolver = "2"
 
 [workspace.package]

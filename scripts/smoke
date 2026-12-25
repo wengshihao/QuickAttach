@@ -1,9 +1,0 @@
-#!/bin/bash
-set -euo pipefail
-cd "$(dirname "$0")/.."
-mkdir -p .local
-if [[ ${1:-} != --built ]]; then scripts/fixtures; scripts/build --tools; fi
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
-swiftc -O -whole-module-optimization -D QA_SMOKE -I platforms/macos/Bridge -I .build/release -L target/release -lquick_bridge .build/release/Shared.o platforms/macos/App/*.swift research/Smoke.swift -o .local/QA-Smoke
-.local/QA-Smoke "$scratch" "$PWD/fixtures/generated/Exports/蓝色 图片.png" "$PWD/.build/release/FixtureHost"

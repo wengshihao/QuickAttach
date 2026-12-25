@@ -1,5 +1,9 @@
 //! Portable rules. No system clock, absolute paths or platform handles.
+pub mod activation;
+pub mod images;
 pub mod index;
+pub mod itinerary;
+pub mod list;
 mod live;
 pub use live::{Change, LiveCatalog, LivePick};
 pub mod navigation;
@@ -7,6 +11,7 @@ pub mod pdf;
 pub mod picker;
 pub mod placement;
 pub mod runtime;
+pub mod search;
 pub mod session;
 pub mod snapshot;
 use serde::{Deserialize, Serialize};

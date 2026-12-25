@@ -3,9 +3,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .local
 tool="$PWD/.local/QuickAttachSigner"
-if [[ ! -x "$tool" || scripts/UpdateSigning.swift -nt "$tool" || platforms/macos/App/UpdateRelease.swift -nt "$tool" ]]; then
-  swiftc -O platforms/macos/App/UpdateRelease.swift scripts/UpdateSigning.swift -o "$tool"
+export PATH="$HOME/.cargo/bin:$PATH" MACOSX_DEPLOYMENT_TARGET=14.0
+cargo build -q --release --locked -p quick-distribution --features maintainer --bin quick-release
+binary="${CARGO_TARGET_DIR:-target}/release/quick-release"
+if ! cmp -s "$binary" "$tool"; then
+  cp "$binary" "$tool.new"
+  mv -f "$tool.new" "$tool"
 fi
+if [[ ${1:-} == --verify && $# == 2 ]]; then exec "$tool" "$@"; fi
 # Also enforce the identity when a maintainer invokes this command directly.
 # Check and sign the same private copy, even if the source ZIP changes.
 if (( $# == 2 )); then

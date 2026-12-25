@@ -1,7 +1,6 @@
 //! macOS-only adapter. Darwin's packed getattrlistbulk records are not
 //! aligned C structs. Parse one bounded slice at a time. Never let a name
 //! point into a different record or return partial results on malformed input.
-use crate::portable::input;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
@@ -104,7 +103,7 @@ fn decode(
         if raw.contains(&0) || raw.contains(&b'/') {
             return None;
         }
-        // The host constructs a Swift String with strict UTF-8 validation.
+        std::str::from_utf8(raw).ok()?;
         entry.name_offset = base + begin;
         entry.name_length = raw.len();
         append(entry);
@@ -112,38 +111,30 @@ fn decode(
     Some(())
 }
 
-/// # Safety
-/// Supply an initialized byte buffer and a separate output buffer with space
-/// for count entries. The host must discard all entries if this returns -1.
-#[no_mangle]
-pub unsafe extern "C" fn qa_macos_records(
-    bytes: *const u8,
-    capacity: usize,
-    count: usize,
-    common: u32,
-    length: u32,
-    excluded: u32,
-    read: u32,
-    entries: *mut Entry,
-) -> isize {
-    if entries.is_null() || capacity > 64 * 1024 || count > capacity / 108 {
-        return -1;
-    }
-    let Some(bytes) = input(bytes, capacity) else {
-        return -1;
-    };
-    let mut used = 0;
-    let success = decode(bytes, count, common, length, excluded, read, |entry| {
-        entries.add(used).write(entry);
-        used += 1;
-    });
-    success.map_or(-1, |_| used as isize)
-}
+mod accessibility;
+#[cfg(target_os = "macos")]
+mod preferences;
+#[cfg(target_os = "macos")]
+pub use preferences::{needs_setup, suggestion_scope};
+#[cfg(target_os = "macos")]
+pub(crate) mod dialog;
+mod events;
+#[cfg(target_os = "macos")]
+mod files;
+#[cfg(target_os = "macos")]
+mod graphics;
+#[cfg(target_os = "macos")]
+mod properties;
+mod scan;
+#[cfg(target_os = "macos")]
+mod tree;
+#[cfg(target_os = "macos")]
+mod workspace;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn packet(name: &[u8], kind: u32) -> Vec<u8> {
+    pub(super) fn packet(name: &[u8], kind: u32) -> Vec<u8> {
         let offset = if kind == 1 { 116 } else { 108 };
         let mut b = vec![0; offset];
         b.extend_from_slice(name);
@@ -198,3 +189,31 @@ mod tests {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+mod appearance;
+#[cfg(target_os = "macos")]
+mod drag;
+#[cfg(target_os = "macos")]
+mod release;
+
+#[cfg(target_os = "macos")]
+mod keys;
+
+#[cfg(target_os = "macos")]
+mod images;
+
+#[cfg(target_os = "macos")]
+mod scrollbar;
+
+#[cfg(all(target_os = "macos", feature = "view-check"))]
+pub use dialog::run_view_check;
+
+#[cfg(target_os = "macos")]
+mod interface;
+
+#[cfg(target_os = "macos")]
+pub use {appearance::status_icon, interface::local, keys::HotKey};
+
+#[cfg(all(target_os = "macos", feature = "fixtures"))]
+pub use graphics::fixture_report;

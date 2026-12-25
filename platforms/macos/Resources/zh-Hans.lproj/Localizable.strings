@@ -157,7 +157,7 @@
 "Select %@, %@, %@" = "选中%@，%@，%@";
 "Select File" = "选回列表";
 "Select this file in QuickAttach without opening or sending it." = "在 QuickAttach 列表中选中此文件，不会打开或发送";
-"Selects the file. You confirm the final choice." = "只选中文件，最后由你确认";
+"Click to select or drag to copy." = "单击选择，拖动复制。";
 "Set Up Manually" = "手动设置";
 "Settings ⌘," = "设置 ⌘,";
 "Settings…" = "设置…";

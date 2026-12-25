@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+mkdir -p .local
+if [[ ${1:-} != --built ]]; then scripts/fixtures; scripts/build --tools; fi
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+scripts/internal/lab Smoke .local/QA-Smoke
+.local/QA-Smoke "$scratch" "$PWD/tests/fixtures/generated/Exports/蓝色 图片.png" "$PWD/target/release/FixtureHost"

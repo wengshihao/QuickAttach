@@ -6,7 +6,38 @@ authors.workspace = true
 repository.workspace = true
 license-file = "../../LICENSE"
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["staticlib", "rlib"]
 [dependencies]
 quick-core = { path = "../core" }
 serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+serde.workspace = true
+block2 = "0.6"
+dispatch2 = "0.3"
+quick-distribution = { path = "../distribution" }
+libc = { version = "0.2", default-features = false }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSImage", "NSImageRep", "NSGradient", "NSColor", "NSBezierPath", "NSFont", "NSGraphics", "NSParagraphStyle", "NSAttributedString", "NSStringDrawing", "NSWorkspace", "NSRunningApplication", "NSFontDescriptor", "objc2-core-foundation", "NSText", "NSAccessibility", "NSView", "NSScrollView", "NSClipView", "NSTrackingArea", "NSControl", "NSCell", "NSScroller", "NSResponder", "NSWindow", "NSLayoutConstraint", "NSAccessibilityProtocols", "NSBox", "NSPopUpButton", "NSButtonCell", "NSMenu", "NSMenuItem", "NSButton", "NSSegmentedControl", "NSImageView", "NSTextField", "NSApplication", "NSPanel", "NSAppearance", "NSCursor", "NSScreen", "NSEvent", "NSPasteboard", "NSDragging", "NSDraggingItem", "NSDraggingSession", "libc"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSValue", "NSProgress", "NSEnumerator", "NSString", "NSDictionary", "NSArray", "NSGeometry", "NSObjCRuntime", "NSData", "NSURL", "NSError", "NSUUID", "NSProcessInfo", "block2", "NSDate", "NSRunLoop", "NSTimer", "NSFileManager", "NSPathUtilities", "NSBundle", "NSUserDefaults", "NSRegularExpression", "NSRange", "objc2-core-foundation"] }
+objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = ["std", "UTType", "UTCoreTypes"] }
+unicode-normalization = "0.1"
+
+[[bin]]
+name = "quick-view-check"
+path = "src/bin/view-check.rs"
+required-features = ["view-check"]
+
+[features]
+view-check = [
+    "objc2-app-kit/NSOpenPanel", "objc2-app-kit/NSSavePanel", "objc2-app-kit/NSApplication",
+    "objc2-app-kit/NSPanel", "objc2-foundation/NSTimer", "objc2-foundation/NSDate", "objc2-foundation/block2"
+]
+test-agent = ["quick-distribution/test-agent"]
+fixtures = []
+offscreen = []
+
+[[bin]]
+name = "quick-lab"
+path = "src/bin/lab.rs"
+required-features = ["fixtures"]

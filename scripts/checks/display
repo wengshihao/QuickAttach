@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+if [[ ${1:-} != --built ]]; then scripts/build --tools >&2; fi
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+scripts/internal/lab DisplayBench "$scratch/QA-Display"
+"$scratch/QA-Display" "$scratch"

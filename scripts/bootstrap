@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
-xcrun --sdk macosx --find swiftc
+xcrun --sdk macosx --find clang
 version=$(awk -F'"' '/channel/{print $2}' rust-toolchain.toml)
 if ! command -v rustup >/dev/null; then
   installer=$(mktemp)

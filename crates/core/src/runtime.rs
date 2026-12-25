@@ -146,23 +146,43 @@ impl Library {
         after: &[Identity],
         sources: usize,
         now: i64,
+        inspect: impl FnMut(usize, Option<usize>) -> Sample,
+        visit: impl FnMut(&crate::index::Selection, Option<usize>) -> bool,
+    ) -> Cycle {
+        self.observe_iter(
+            before.iter().copied(),
+            after.iter().copied(),
+            sources,
+            now,
+            inspect,
+            visit,
+        )
+    }
+
+    /// Read strided host records in place instead of allocating parallel identity arrays.
+    pub fn observe_iter(
+        &mut self,
+        before: impl ExactSizeIterator<Item = Identity>,
+        after: impl ExactSizeIterator<Item = Identity>,
+        sources: usize,
+        now: i64,
         mut inspect: impl FnMut(usize, Option<usize>) -> Sample,
         mut visit: impl FnMut(&crate::index::Selection, Option<usize>) -> bool,
     ) -> Cycle {
         let mut seen = HashMap::with_capacity(before.len().max(after.len()));
-        for (i, id) in before.iter().enumerate() {
-            seen.entry(*id).or_insert(Some(i));
+        for (i, id) in before.enumerate() {
+            seen.entry(id).or_insert(Some(i));
         }
         let mut slots = Vec::with_capacity(after.len());
         let mut samples = Vec::with_capacity(after.len());
-        for (i, id) in after.iter().enumerate() {
-            let old = match seen.insert(*id, None) {
+        for (i, id) in after.enumerate() {
+            let old = match seen.insert(id, None) {
                 Some(None) => continue, // Already consumed in this pass.
                 Some(Some(old)) => Some(old),
                 None => None,
             };
             let mut sample = inspect(i, old);
-            sample.identity = *id;
+            sample.identity = id;
             if old.is_none() {
                 sample.stable = 0
             }
@@ -189,30 +209,29 @@ impl Library {
         now: i64,
         mut visit: impl FnMut(&crate::index::Selection, Option<usize>) -> bool,
     ) -> Cycle {
-        let order = self.index.plan(samples, now, self.full());
+        let full = self.full();
         let mut counts = vec![0; sources];
         let mut next =
             HashMap::with_capacity(samples.len().min(sources.saturating_mul(SOURCE_LIMIT)));
         let mut retries = 0;
-        for row in order {
+        self.index.visit(samples, now, full, |row| {
             if row.retry != 0 {
                 retries += 1;
-                visit(&row, None);
-                continue;
+                visit(row, None);
+                return false;
             }
             let sample = &samples[row.index];
             let Some(used) = counts.get_mut(sample.source as usize) else {
-                continue;
+                return false;
             };
-            if *used == SOURCE_LIMIT {
-                continue;
-            }
             let old = self.pool.get(&sample.identity).copied();
-            if visit(&row, old) {
-                next.insert(sample.identity, next.len());
-                *used += 1;
+            if !visit(row, old) {
+                return false;
             }
-        }
+            next.insert(sample.identity, next.len());
+            *used += 1;
+            true
+        });
         if self.full() {
             self.reserve = samples.len() - retries;
         }

@@ -3,8 +3,11 @@
 .swiftpm/
 target/
 dist/
-fixtures/generated/
-fixtures/web/known.js
+/tests/fixtures/generated/
+/tests/fixtures/web/known.js
+# Leave data from older local checkouts untracked.
+/fixtures/generated
+/fixtures/web/known.js
 .local/
 
 # Private planning, machine-specific observations and generated test data

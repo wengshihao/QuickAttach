@@ -1,12 +1,22 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ "${1:-}" == pilot ]]; then
-  scripts/pilot
-  open -a Safari "$PWD/fixtures/web/index.html"
-  echo "Safari 列表视图 · $PWD/fixtures/generated/Picker"
-  exit
-fi
+case "${1:-}" in
+  pilot)
+    case "${2:-}" in
+      --build) exec scripts/internal/pilot --build ;;
+      --only) exec scripts/internal/pilot ;;
+      "") scripts/internal/pilot ;;
+      *) echo "usage: scripts/demo pilot [--build|--only]" >&2; exit 2 ;;
+    esac
+    open -a Safari "$PWD/tests/fixtures/web/index.html"
+    echo "Safari · $PWD/tests/fixtures/generated/Picker"
+    exit ;;
+  trials) exec tests/trials/generate.py ;;
+  probe) exec scripts/internal/probe ;;
+  manual|daily|replay|layouts|"") ;;
+  *) echo "usage: scripts/demo [manual|daily|probe|replay|layouts|pilot|trials]" >&2; exit 2 ;;
+esac
 scripts/fixtures
 if [[ ${1:-} == daily ]]; then
   app="$PWD/dist/QuickAttach.app"
@@ -14,25 +24,26 @@ if [[ ${1:-} == daily ]]; then
   codesign --verify --strict "$app"
   if ! pgrep -f "^$app/Contents/MacOS/QuickAttach( |$)" >/dev/null; then open "$app"; fi
   case "${2:-}" in
-    ""|--safari) open -a Safari "$PWD/fixtures/web/index.html" ;;
-    --chrome) open -a 'Google Chrome' "$PWD/fixtures/web/index.html" ;;
+    ""|--safari) open -a Safari "$PWD/tests/fixtures/web/index.html" ;;
+    --chrome) open -a 'Google Chrome' "$PWD/tests/fixtures/web/index.html" ;;
     *) echo "usage: scripts/demo daily [--chrome|--safari]" >&2; exit 2 ;;
   esac
   echo "使用日用版当前来源。只选择合成样例，最后自行核对系统高亮。"
   exit
 fi
-scripts/build --tools
 case "${1:-manual}" in
   manual)
+    scripts/build --tools
     if [[ ! -x dist/QuickAttach.app/Contents/MacOS/QuickAttach ]]; then scripts/build --release; fi
-    scripts/host
-    open fixtures/web/index.html
+    scripts/internal/host
+    open tests/fixtures/web/index.html
     open dist/QuickAttach.app
     echo "请仅添加以下两个样例目录"
-    printf '%s\n' "$PWD"/fixtures/generated/{Downloads,Exports}
+    printf '%s\n' "$PWD"/tests/fixtures/generated/{Downloads,Exports}
     ;;
-  probe) scripts/probe ;;
-  replay) python3 research/replay.py ;;
-  layouts) python3 research/replay.py; scripts/layouts ;;
-  *) echo 'usage: scripts/demo [manual|daily|probe|replay|layouts|pilot]';exit 2;;
+  replay|layouts)
+    export PATH="$HOME/.cargo/bin:$PATH"
+    cargo build --release --locked --features quick-bridge/fixtures --bin replay --bin quick-lab
+    python3 tests/replay.py
+    if [[ $1 == layouts ]]; then exec scripts/internal/layouts; fi ;;
 esac

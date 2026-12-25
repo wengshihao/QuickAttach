@@ -1,6 +1,5 @@
 #[cfg(any(target_os = "macos", test))]
 mod darwin;
-mod library;
 mod picker;
 mod portable;
 use quick_core::Engine;
@@ -42,3 +41,20 @@ pub unsafe extern "C" fn qa_destroy_v1(h: *mut Engine) {
         drop(Box::from_raw(h))
     }
 }
+
+#[cfg(all(target_os = "macos", feature = "view-check"))]
+pub use darwin::run_view_check;
+
+#[cfg(target_os = "macos")]
+pub use darwin::{local, status_icon, HotKey};
+
+#[cfg(target_os = "macos")]
+pub use darwin::{needs_setup, suggestion_scope};
+
+#[cfg(target_os = "macos")]
+pub use darwin::dialog::monitor::{
+    configure_monitor, dispose_monitor, monitor, workspace_event, Display, Presenter, Resolution,
+};
+
+#[cfg(all(target_os = "macos", feature = "fixtures"))]
+pub use darwin::fixture_report;

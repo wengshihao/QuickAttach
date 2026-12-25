@@ -1,7 +1,0 @@
-#!/bin/bash
-# Include the static archive identity in SwiftPM's build plan, even on a Rust-only edit.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-archive=target/release/libquick_bridge.a
-fingerprint=$(shasum -a 256 "$archive" | cut -c1-24)
-swift build -c "${1:-release}" -Xswiftc "-DQA_CORE_$fingerprint"

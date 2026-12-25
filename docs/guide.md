@@ -52,6 +52,7 @@ Open Finder, press **⌘O** in an app, or click **Import** or **Upload**. [Sugge
 
 - **Finder** — Click a suggestion to reveal and highlight the file. The file stays closed.
 - **Open, Import and Upload** — Click a suggestion, check the highlighted file, then confirm in the dialog.
+- **Drag from the side panel** — Drag a suggestion into an open Finder folder to copy it there. You can also drop it into a chat, a webpage or a dialog that accepts files. The destination decides how to handle the drop. Press Esc to cancel.
 - **Save and folder selection** — Click a suggestion to go to its parent folder. The filename stays unchanged.
 
 QuickAttach opens **System Settings → Privacy & Security → Device Control and Data Access** (called **Accessibility** on some versions). **Drag the QuickAttach icon from the floating guide into the list and turn it on.** If QuickAttach is already listed, just turn it on. The guide disappears when macOS grants access. Skip this step if you only want to drag files.
@@ -120,6 +121,6 @@ open "dist/QuickAttach Debug.app"
 
 The debug app runs separately and requires no release certificate.
 
-The bootstrap script installs the pinned Rust toolchain via rustup if needed. Swift and AppKit provide the interface. Rust ranks candidates and groups similar files.
+The bootstrap script installs the pinned Rust toolchain via rustup if needed. The development build uses a Rust executable and native AppKit views. Rust handles indexing, ranking, file selection and drag sessions.
 
 [Release notes](https://github.com/wengshihao/QuickAttach/releases/tag/v0.12.0) · [License](../LICENSE) · [Third-party notices](../THIRD-PARTY-NOTICES.txt)

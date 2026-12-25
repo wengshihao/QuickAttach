@@ -5,8 +5,7 @@
 <p align="center"><strong>Pick files from different folders without leaving your app.</strong></p>
 <p align="center">
   <a href="https://github.com/wengshihao/QuickAttach/releases/latest"><img src="https://img.shields.io/github/v/release/wengshihao/QuickAttach?label=release&amp;logo=github&amp;logoColor=white&amp;color=087F75" alt="Latest release"></a>
-  <a href="platforms/macos/App/main.swift"><img src="https://img.shields.io/badge/Swift-F05138?logo=swift&amp;logoColor=white" alt="Swift interface"></a>
-  <a href="crates/core/src/lib.rs"><img src="https://img.shields.io/badge/Rust-30363D?logo=rust&amp;logoColor=white" alt="Rust core"></a>
+  <a href="crates/desktop/src/main.rs"><img src="https://img.shields.io/badge/Rust-30363D?logo=rust&amp;logoColor=white" alt="Rust"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-2964AE" alt="MITNC-1.0 license"></a>
 </p>
 <p align="center">
@@ -33,6 +32,7 @@
 Scroll through up to 100 suggested files from Downloads, Desktop, and your project folders. The originals stay where you saved them.
 
 - **Find the file you just edited.** Save a spreadsheet several folders deep and the list refreshes automatically. A PDF you downloaded today can surface even if it was edited last year.
+- **Organize without switching folders.** In the development build, drag a side panel suggestion into the current Finder folder, a chat, or a file drop zone.
 - **Keep your preferred view.** Suggestions move with the window, switching sides or fitting into a horizontal strip. Icons, List, and Columns all work.
 - **Check before you send.** Right-click a suggestion to preview it or show it in Finder. In Suggested Files, press Space to preview or Return to reveal the file.
 - **Drag a screenshot straight into chat.** Choose **Create PNG from Clipboard** in the **…** menu, then drag the file into the conversation.

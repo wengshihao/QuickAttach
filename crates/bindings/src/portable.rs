@@ -67,6 +67,25 @@ pub struct Panel {
     overlay: u8,
 }
 
+/// # Safety
+/// The input array and writable frame live until this call returns.
+#[no_mangle]
+pub unsafe extern "C" fn qa_guide(
+    sheet: Rect,
+    screens: *const Rect,
+    count: usize,
+    out: &mut Rect,
+) -> u8 {
+    let Some(visible) = input(screens, count) else {
+        return 0;
+    };
+    let Some((frame, arrow)) = quick_core::placement::access_guide(sheet, visible) else {
+        return 0;
+    };
+    *out = frame;
+    arrow as u8
+}
+
 #[no_mangle]
 pub extern "C" fn qa_panel_metrics() -> Metrics {
     METRICS

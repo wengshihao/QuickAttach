@@ -2,7 +2,7 @@
 """Deterministic offline PDF corpus. Never uses system documents."""
 import os, zlib, json, hashlib, struct, random, tempfile, sys
 from pathlib import Path
-base = Path(__file__).resolve().parents[1] / "fixtures"
+base = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
 root = base / 'generated'
 seed = 721
 rng = random.Random(seed)

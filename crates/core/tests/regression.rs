@@ -6,7 +6,7 @@ fn decide(v: Value) -> Value {
 #[test]
 fn shared_fixtures() {
     let cases: Vec<Value> =
-        serde_json::from_str(include_str!("../../../fixtures/replay.json")).unwrap();
+        serde_json::from_str(include_str!("../../../tests/fixtures/replay.json")).unwrap();
     for c in cases {
         let actual = decide(c.clone());
         for (field, out) in [

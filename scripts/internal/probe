@@ -1,0 +1,8 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/../.."
+scripts/fixtures
+export PATH="$HOME/.cargo/bin:$PATH"
+cargo build --locked -p quick-fixture-host
+clang -fobjc-arc -framework AppKit -framework ApplicationServices tests/macos/Observer.m -o target/debug/Observer
+target/debug/FixtureHost "$PWD/tests/fixtures/generated" --probe

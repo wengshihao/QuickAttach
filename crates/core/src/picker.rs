@@ -12,6 +12,7 @@ enum Work {
         changed: bool,
     },
     Choosing,
+    Dragging,
 }
 #[derive(Default, Debug, Copy, Clone, PartialEq)]
 enum Surface {
@@ -54,6 +55,8 @@ pub enum Event {
     Sample(Observation),
     Presented,
     Select,
+    StartDrag,
+    EndDrag,
     Finished {
         changed: bool,
         verified: bool,
@@ -70,6 +73,7 @@ pub enum Action {
     Present,
     Update,
     Choose,
+    Drag,
     Reject,
     Clear,
     Report,
@@ -89,7 +93,7 @@ impl Picker {
         matches!(self.work, Work::Reading { .. })
     }
     pub fn choosing(&self) -> bool {
-        self.work == Work::Choosing
+        matches!(self.work, Work::Choosing | Work::Dragging)
     }
     pub fn visible(&self) -> bool {
         self.surface == Surface::Visible
@@ -115,7 +119,7 @@ impl Picker {
             }
             Event::Poll { signal } => {
                 match &mut self.work {
-                    Work::Choosing => return out,
+                    Work::Choosing | Work::Dragging => return out,
                     Work::Reading { changed, .. } => {
                         *changed |= signal;
                         return out;
@@ -209,6 +213,16 @@ impl Picker {
                     out.retry = Some(RETRIES[0]);
                 }
             }
+            // A drag invalidates a pending observation and preserves the
+            // current surface. Only a click can enter the selection path.
+            Event::StartDrag if self.visible() && !self.choosing() => {
+                self.revision = self.revision.wrapping_add(1);
+                self.work = Work::Dragging;
+                out.action = Action::Drag;
+            }
+            Event::EndDrag if self.work == Work::Dragging => {
+                self.work = Work::Idle;
+            }
             Event::Select if self.visible() && !self.choosing() => {
                 self.revision = self.revision.wrapping_add(1);
                 self.work = Work::Choosing;
@@ -219,7 +233,7 @@ impl Picker {
                 verified,
                 disallowed,
                 stale,
-            } if self.choosing() => {
+            } if self.work == Work::Choosing => {
                 self.work = Work::Idle;
                 out.reconcile = changed;
                 out.action = if disallowed || (changed && !verified) {

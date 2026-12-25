@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+mkdir -p .local
+rustc --edition=2021 scripts/internal/language-share.rs -o .local/language-share
+exec .local/language-share "$@"

@@ -6,43 +6,20 @@ if [[ ${1:-} == --compare ]]; then
   work=$(mktemp -d "$PWD/.local/performance.XXXXXXXX")
   trap 'rm -rf "$work"' EXIT
   mkdir "$work/reference"
-  git archive v0.11.0 Cargo.toml Cargo.lock rust-toolchain.toml Package.swift \
+  git archive v0.12.0 Cargo.toml Cargo.lock rust-toolchain.toml Package.swift \
     crates scripts platforms/macos fixtures/host-macos | tar -x -C "$work/reference"
   mkdir -p "$work/reference/research"
-  cp research/Performance.swift "$work/reference/research/"
-  cp scripts/performance "$work/reference/scripts/"
-  "$work/reference/scripts/performance" --build "$work/v0.11.0"
+  cp benchmarks/macos/v012.swift "$work/reference/research/Performance.swift"
+  "$work/reference/scripts/performance" --build "$work/v0.12.0"
   scripts/performance --build "$work/optimized"
-  set -- "$work/v0.11.0" "$work/optimized"
+  set -- "$work/v0.12.0" "$work/optimized"
 fi
 if [[ ${1:-} == --build ]]; then
-  scripts/build --tools
-  swiftc -O -whole-module-optimization -D QA_BENCH -I platforms/macos/Bridge -I .build/release \
-    -L target/release -lquick_bridge .build/release/Shared.o platforms/macos/App/*.swift \
-    research/Performance.swift -o "${2:-.local/QA-Performance}"
+  scripts/internal/lab Performance "${2:-.local/QA-Performance}"
   exit
 fi
 if (( $# == 0 )); then
   scripts/performance --build
   set -- .local/QA-Performance
 fi
-python3 - "$@" <<'PY'
-import os, subprocess, sys, tempfile
-from pathlib import Path
-for n in (1000, 12000):
-    with tempfile.TemporaryDirectory(prefix="quickattach-perf-", dir=".local") as temporary:
-        root = Path(temporary).resolve()
-        for i in range(n):
-            folder = root / f"S{i%3}" / f"Project-{i//3%10}" / "Exports"
-            folder.mkdir(exist_ok=True, parents=True)
-            file = folder / f"Item-{i:05}.{'pdf' if i%4==0 else 'xlsx'}"
-            file.write_bytes(b'x')
-            os.utime(file, (1700000000+i,)*2)
-        for binary in sys.argv[1:]:
-            print(Path(binary).name, n, "samples median_ms p95_ms", flush=True)
-            subprocess.run([str(Path(binary).resolve()), root, str(n)], check=True, timeout=115)
-            for f in root.glob("S*/*/Exports/Item-*"):
-                if f.stat().st_size != 1:
-                    f.write_bytes(b'x')
-                    os.utime(f, (1700000000+int(f.stem[5:]),)*2)
-PY
+exec python3 benchmarks/compare.py "$@"

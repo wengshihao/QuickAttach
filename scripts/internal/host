@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+path=dist/FixtureHost.app/Contents
+mkdir -p "$path/MacOS"
+cp target/release/FixtureHost "$path/MacOS/"
+sed -e '/CFBundleIconFile/d' -e 's/QuickAttach/FixtureHost/g' -e 's/app.quickattach.local/app.quickattach.fixture/g' -e 's/<true\/>/<false\/>/g' platforms/macos/Info.plist > "$path/Info.plist"
+codesign -s - -f dist/FixtureHost.app
+mkdir -p .local
+open --stdout "$PWD/.local/receiver.log" --stderr "$PWD/.local/receiver-err.log" dist/FixtureHost.app --args "$PWD/tests/fixtures/generated" "$@"

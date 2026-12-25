@@ -15,11 +15,16 @@ for package in sorted(metadata["packages"], key=lambda p: p["name"]):
     if package["source"] is None:
         continue
     license_id = package["license"]
-    if license_id not in ("MIT", "MIT OR Apache-2.0", "Unlicense OR MIT",
+    if license_id not in ("Zlib OR Apache-2.0 OR MIT", "MIT", "MIT OR Apache-2.0", "Unlicense OR MIT",
                           "(MIT OR Apache-2.0) AND Unicode-3.0"):
         raise SystemExit(f"Review license for {package['name']} before packaging")
     folder = Path(package["manifest_path"]).parent
-    files = ["LICENSE-MIT"]
+    files = ["LICENSE-MIT.md" if package["name"] == "tinyvec" else "LICENSE-MIT"]
+    # The objc2 framework crates refer to the upstream repository's shared license.
+    if package["name"] in {"objc2", "objc2-app-kit", "objc2-core-foundation", "objc2-foundation",
+                             "objc2-encode", "block2", "dispatch2", "objc2-uniform-type-identifiers"}:
+        folder = root / "crates/bindings/licenses"
+        files = ["objc2-MIT.txt"]
     if "Unicode-3.0" in license_id:
         files.append("LICENSE-UNICODE")
     for notice in files:

@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+if [[ ${1:-} != --built ]]; then scripts/build --tools >&2; fi
+mkdir -p .local
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+bundle="$tmp/LanguageCheck.app"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+sed -e 's/QuickAttach/LanguageCheck/g' -e 's/app.quickattach.local/app.quickattach.language-check/g' platforms/macos/Info.plist > "$bundle/Contents/Info.plist"
+cp .build/QuickAttach.icns "$bundle/Contents/Resources/LanguageCheck.icns"
+cp -R platforms/macos/Resources/*.lproj "$bundle/Contents/Resources/"
+scripts/internal/lab LanguageCheck "$bundle/Contents/MacOS/LanguageCheck"
+codesign --force --sign - "$bundle"
+for language in en zh-Hans; do
+  "$bundle/Contents/MacOS/LanguageCheck" "$tmp" "$language" -AppleLanguages "($language)"
+done
+mkdir -p .local/screens
+cp "$tmp"/*.png .local/screens/

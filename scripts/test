@@ -2,12 +2,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH"
+case "${1:-}" in
+  "") ;;
+  language|save|smoke|drag|view|update|display)
+    check=$1
+    shift
+    exec "scripts/checks/$check" "$@" ;;
+  -h|--help) echo "usage: scripts/test [language|save|smoke|drag|view|update|display] [options]"; exit ;;
+  *) echo "Unknown check: $1. Run scripts/test --help." >&2; exit 2 ;;
+esac
 scripts/fixtures
-cargo test --locked
-cargo build --release --locked
-scripts/swift-build release
-.build/release/SharedTests
-.build/release/FixtureHost "$PWD/fixtures/generated" --check-url
-python3 research/replay.py
-scripts/layouts --check
-python3 -B research/check.py
+cargo test --workspace --features quick-distribution/maintainer --locked
+cargo build --release --locked --features quick-bridge/fixtures
+target/release/FixtureHost "$PWD/tests/fixtures/generated" --check-url
+python3 tests/replay.py
+scripts/internal/layouts --check
+python3 -B tests/trials/check.py

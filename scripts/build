@@ -28,12 +28,11 @@ if [[ "$cfg" == release ]]; then
   export CARGO_ENCODED_RUSTFLAGS="$flags"
 fi
 cargo build --locked --release
-scripts/swift-build "$cfg"
 # Test harnesses and Pilot must never re-sign the user's authorized app.
 mkdir -p .build/QuickAttach.iconset
 icon=.build/QuickAttach.icns
-if [[ ! -e "$icon" || scripts/Icon.swift -nt "$icon" ]]; then
-  swift scripts/Icon.swift .build/QuickAttach.iconset
+if [[ ! -e "$icon" || scripts/packaging/Artwork.m -nt "$icon" ]]; then
+  scripts/packaging/artwork icon .build/QuickAttach.iconset
   iconutil -c icns .build/QuickAttach.iconset -o "$icon"
 fi
 if [[ ${1:-} == --tools ]]; then exit 0; fi
@@ -51,7 +50,7 @@ fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$icon" LICENSE THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 cp -R platforms/macos/Resources/*.lproj "$app/Contents/Resources/"
-cp ".build/$cfg/QuickAttach" "$app/Contents/MacOS/QuickAttach.next"
+cp "target/release/QuickAttach" "$app/Contents/MacOS/QuickAttach.next"
 mv "$app/Contents/MacOS/QuickAttach.next" "$app/Contents/MacOS/QuickAttach"
 cp platforms/macos/Info.plist "$app/Contents/Info.plist"
 if [[ "$cfg" == debug ]]; then

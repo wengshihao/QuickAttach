@@ -5,8 +5,7 @@
 <p align="center"><strong>不用离开当前应用，就能跨文件夹选文件。</strong></p>
 <p align="center">
   <a href="https://github.com/wengshihao/QuickAttach/releases/latest"><img src="https://img.shields.io/github/v/release/wengshihao/QuickAttach?label=release&amp;logo=github&amp;logoColor=white&amp;color=087F75" alt="最新版本"></a>
-  <a href="platforms/macos/App/main.swift"><img src="https://img.shields.io/badge/Swift-F05138?logo=swift&amp;logoColor=white" alt="Swift 界面"></a>
-  <a href="crates/core/src/lib.rs"><img src="https://img.shields.io/badge/Rust-30363D?logo=rust&amp;logoColor=white" alt="Rust 核心"></a>
+  <a href="crates/desktop/src/main.rs"><img src="https://img.shields.io/badge/Rust-30363D?logo=rust&amp;logoColor=white" alt="Rust"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-2964AE" alt="MITNC-1.0 许可"></a>
 </p>
 <p align="center">
@@ -33,6 +32,7 @@
 从「下载」、桌面到项目导出目录，推荐文件都在同一份列表里。滚动浏览最多 100 份，原文件留在原处。
 
 - **保存后自动刷新。** 改完深层子文件夹里的 Excel，保存后列表就会刷新。今天下载的 PDF，即使修改日期是去年，也能排到前面。
+- **整理文件不用来回切目录。** 在开发版中，可以直接从侧边推荐拖到当前访达文件夹、聊天窗口或网页的文件接收区。
 - **保留你习惯的文件视图。** 推荐面板会随窗口移动，自动换边或横排。图标、列表和分栏视图都能直接选。
 - **发之前先看一眼。** 在推荐面板右键预览或在访达中显示。用快捷键打开「推荐文件」时，按空格预览，按回车定位。
 - **截图直接拖进聊天。** 从「…」菜单选择「将剪贴板图片转为 PNG」，拖走就能发。

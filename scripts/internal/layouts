@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+mkdir -p .local
+clang -O2 -fobjc-arc -framework AppKit tests/macos/Layout.m -o .local/QA-Layouts
+.local/QA-Layouts .local/adaptive.json "$@"

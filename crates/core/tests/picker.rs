@@ -217,3 +217,36 @@ fn selection_permissions_and_folder_only_modes_are_preserved() {
     assert_eq!(route(None, Some(3), Some(2)), Route::SidebarFirst);
     assert_eq!(route(None, None, None), Route::MenuFirst(0));
 }
+
+#[test]
+fn drag_retires_the_probe_without_ever_selecting_or_reporting_success() {
+    let mut p = Picker::default();
+    assert_eq!(p.step(Event::StartDrag, 0.).action, Action::None);
+    p.step(Event::Presented, 0.);
+    p.step(POLL, 1.);
+    let stale = p.revision();
+    assert_eq!(p.step(Event::StartDrag, 1.1).action, Action::Drag);
+    assert_ne!(p.revision(), stale);
+    for event in [
+        POLL,
+        Event::Select,
+        Event::StartDrag,
+        target(1.2, true, false),
+        Event::Finished {
+            changed: false,
+            verified: true,
+            disallowed: false,
+            stale: false,
+        },
+    ] {
+        assert_eq!(p.step(event, 1.2).action, Action::None);
+        assert!(p.choosing() && p.visible());
+    }
+    assert_eq!(p.step(Event::EndDrag, 1.3).action, Action::None);
+    assert!(p.visible() && !p.choosing());
+    assert_eq!(p.step(POLL, 1.4).action, Action::Read);
+    p.step(Event::StartDrag, 1.5);
+    p.step(Event::Reset, 1.6);
+    p.step(Event::EndDrag, 1.7);
+    assert!(!p.visible() && !p.choosing());
+}

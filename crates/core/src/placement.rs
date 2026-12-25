@@ -62,22 +62,88 @@ pub const METRICS: Metrics = Metrics {
 };
 const GAP: f64 = 10.0;
 
+/// Match the screen with the largest intersection. First display wins exact
+/// ties, avoiding a jump while a window straddles a display boundary.
+fn best_screen(sheet: Rect, visible: &[Rect]) -> Option<Rect> {
+    if !sheet.valid() {
+        return None;
+    }
+    let mut best = 0.;
+    let mut screen = None;
+    for area in visible.iter().copied().filter(|r| r.valid()) {
+        let overlap = area.overlap_area(sheet);
+        if overlap > best {
+            best = overlap;
+            screen = Some(area);
+        }
+    }
+    screen
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Direction {
+    Up = 1,
+    Down,
+    Left,
+    Right,
+}
+
+pub const GUIDE_WIDTH: f64 = 416.;
+pub const GUIDE_HEIGHT: f64 = 72.;
+
+/// Place the access strip beside System Settings. If no edge has room, keep
+/// the list's bottom buttons reachable in a maximized window.
+pub fn access_guide(window: Rect, visible: &[Rect]) -> Option<(Rect, Direction)> {
+    use Direction::*;
+    let screen = best_screen(window, visible)?;
+    let (width, height) = (GUIDE_WIDTH, GUIDE_HEIGHT);
+    if screen.width < width || screen.height < height {
+        return None;
+    }
+    let place = |x, y, dir| {
+        Some((
+            Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            dir,
+        ))
+    };
+    let x = (window.x + window.width * 0.65 - width / 2.)
+        .floor()
+        .clamp(screen.x, (screen.right() - width).max(screen.x));
+    let lower = window.y - GAP - height;
+    if lower >= screen.y {
+        return place(x, lower, Up);
+    }
+    if window.top() + GAP + height <= screen.top() {
+        return place(x, window.top() + GAP, Down);
+    }
+    let y = (window.middle() - height / 2.)
+        .floor()
+        .clamp(screen.y, (screen.top() - height).max(screen.y));
+    if window.right() + GAP + width <= screen.right() {
+        return place(window.right() + GAP, y, Left);
+    }
+    if window.x - GAP - width >= screen.x {
+        return place(window.x - GAP - width, y, Right);
+    }
+    place(
+        x,
+        (window.y.max(screen.y) + 66.).min(screen.top() - height),
+        Up,
+    )
+}
+
 pub fn place(sheet: Rect, visible: &[Rect], total: usize, controls: &[Rect]) -> Option<Placement> {
     if total == 0 || !sheet.valid() {
         return None;
     }
     let count = total.min(METRICS.visible) as f64;
-    // Preserve display order for equal overlap. Ignore an offscreen dialog.
-    let mut best = 0.0;
-    let mut screen = None;
-    for area in visible.iter().copied().filter(|r| r.valid()) {
-        let overlap = area.overlap_area(sheet);
-        if overlap > best {
-            screen = Some(area);
-            best = overlap;
-        }
-    }
-    let screen = screen?;
+    let screen = best_screen(sheet, visible)?;
     let left = sheet.x - screen.x;
     let right = screen.right() - sheet.right();
     let below = sheet.y - screen.y;

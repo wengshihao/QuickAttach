@@ -304,3 +304,97 @@ fn incremental_frames_match_full_frames_across_the_top_100_cutoff() {
         );
     }
 }
+
+#[test]
+fn cached_publications_follow_sequential_events_even_across_clock_corrections() {
+    use quick_core::{Change, LiveCatalog};
+    let mut oracle = LiveCatalog::default();
+    let mut snapshot = Snapshot::default();
+    let mut previous = 0;
+    let key = |k: Identity| format!("{}.{}.{}.{}", k.device, k.inode, k.birth, k.birth_ns);
+    for generation in 1..=4 {
+        let start = generation * 7;
+        let mut ids: Vec<_> = (start..start + 151).map(id).collect();
+        ids.push(ids[7]); // overlapping grant: only first occurrence wins
+        if previous > 0 {
+            for inode in start - 7..start {
+                assert!(oracle.record(
+                    &key(id(inode)),
+                    Change {
+                        removed: 1,
+                        ..Default::default()
+                    },
+                    "",
+                    ""
+                ));
+            }
+        }
+        let now = 500 + generation as i64;
+        let edit = Edit {
+            start: 0,
+            end: previous,
+            replacement: &ids,
+        };
+        assert!(snapshot.apply(edit, now, |slot, prev| {
+            assert_ne!(slot, 151);
+            let k = ids[slot];
+            let n = k.inode;
+            let pasted = n % 13 == 0;
+            let change = Change {
+                revision: generation,
+                now,
+                modified: 410 + (n % 103) as i64,
+                size: if n % 3 == 0 { generation } else { n },
+                observed: u8::from(n % 5 == 0 && generation < 3),
+                observed_at: now - 4,
+                temporary: pasted.into(),
+                relocated: u8::from(prev.is_some() && generation == 3),
+                ..Default::default()
+            };
+            let family = if n % 4 == 1 { n % 32 } else { 0 };
+            let group = if family == 0 {
+                String::new()
+            } else {
+                family.to_string()
+            };
+            assert!(oracle.record(&key(k), change, &group, if pasted { "2" } else { "" }));
+            Metadata {
+                observed: change.observed,
+                observed_at: change.observed_at,
+                temporary: change.temporary,
+                modified: change.modified,
+                relocated: change.relocated,
+                size: change.size,
+                family,
+                session: if pasted { 2 } else { 0 },
+                ..Default::default()
+            }
+        }));
+        previous = ids.len();
+        for (session, time) in [
+            (1, now),
+            (2, 520),
+            (2, 530),
+            (2, now - 2),
+            (2, 540),
+            (1, 550),
+            (1, 560),
+        ] {
+            let expected = oracle.recent(&session.to_string(), time, 100);
+            let actual = snapshot.publish(session, time);
+            assert_eq!(actual.len(), expected.len());
+            for (row, reference) in actual.iter().zip(expected) {
+                assert_eq!(key(ids[row.slot]), reference.id);
+                assert_eq!(row.revision, reference.revision);
+                assert_eq!(row.recent, reference.recent);
+                assert_eq!(row.observed != 0, reference.observed);
+                assert_eq!(row.pinned != 0, reference.pinned);
+                assert_eq!(row.score, reference.score);
+                assert_eq!(
+                    row.conflict,
+                    reference.conflict.map_or(0, |g| g.parse().unwrap())
+                );
+            }
+        }
+    }
+}

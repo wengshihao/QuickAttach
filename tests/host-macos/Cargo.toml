@@ -1,0 +1,25 @@
+[package]
+name = "quick-fixture-host"
+version = "0.5.0"
+edition = "2021"
+license-file = "../../LICENSE"
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "FixtureHost"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version="0.3",default-features=false,features=[
+  "std","block2","NSApplication","NSRunningApplication","NSButton","NSCell","NSControl","NSColor","NSBezierPath","NSEvent","NSView","NSResponder","NSOpenPanel","NSSavePanel","NSAlert","NSPanel","NSWindow","NSScreen","NSGraphics","NSPasteboard","NSPasteboardItem","NSDragging","NSText","NSTextField","objc2-core-foundation","objc2-uniform-type-identifiers"
+]}
+objc2-foundation = {version="0.3", default-features=false, features=[
+    "std","NSString","NSArray","NSURL","NSGeometry","NSObjCRuntime","NSNotification","NSTimer","NSDate","NSRunLoop","NSDictionary","NSError","block2","objc2-core-foundation"
+]}
+objc2-uniform-type-identifiers = { version="0.3", default-features=false,features=["std","UTType","UTCoreTypes"] }
+quick-distribution = { path="../../crates/distribution" }
+serde_json.workspace = true

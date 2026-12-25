@@ -157,7 +157,7 @@
 "Select %@, %@, %@" = "Select %@, %@, %@";
 "Select File" = "Select File";
 "Select this file in QuickAttach without opening or sending it." = "Select this file in QuickAttach without opening or sending it.";
-"Selects the file. You confirm the final choice." = "Selects the file. You confirm the final choice.";
+"Click to select or drag to copy." = "Click to select or drag to copy.";
 "Set Up Manually" = "Set Up Manually";
 "Settings ⌘," = "Settings ⌘,";
 "Settings…" = "Settings…";

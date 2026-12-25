@@ -36,12 +36,12 @@ arch=$(lipo -archs "$app/Contents/MacOS/QuickAttach")
 base="QuickAttach-$version-$arch"
 venv="$PWD/.local/dmg-tools"
 if [[ ! -x "$venv/bin/python" ]]; then python3 -m venv "$venv"; fi
-if ! cmp -s "$venv/requirements.txt" scripts/dmg-requirements.txt; then
-  "$venv/bin/python" -m pip install --disable-pip-version-check -r scripts/dmg-requirements.txt
-  cp scripts/dmg-requirements.txt "$venv/requirements.txt"
+if ! cmp -s "$venv/requirements.txt" scripts/packaging/requirements.txt; then
+  "$venv/bin/python" -m pip install --disable-pip-version-check -r scripts/packaging/requirements.txt
+  cp scripts/packaging/requirements.txt "$venv/requirements.txt"
 fi
-swift scripts/DiskImage.swift "$work"
-"$venv/bin/python" scripts/dmg.py "$app" "$work/$base.dmg"
+scripts/packaging/artwork disk "$work"
+"$venv/bin/python" scripts/packaging/dmg.py "$app" "$work/$base.dmg"
 hdiutil verify -quiet "$work/$base.dmg"
 mkdir "$work/mount"
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$work/mount" "$work/$base.dmg"
@@ -62,9 +62,7 @@ if (( sign_update )); then
   # Only sign the byte-for-byte checked ZIP. Keep each release's feed
   # with its artifacts, away from unsigned builds and previous releases.
   scripts/update-sign "$work/$base.zip" "$work/QuickAttach-update.json"
-  swiftc platforms/macos/App/{UpdateRelease,UpdateInstaller}.swift scripts/VerifyUpdate.swift \
-    -o "$work/verify-update"
-  "$work/verify-update" "$work"
+  scripts/update-sign --verify "$work"
   sums="QuickAttach-$version-SHA256SUMS.txt"
   (cd "$work" && shasum -a 256 "$base.dmg" "$base.zip" QuickAttach-update.json > "$sums")
   if (( rehearse )); then

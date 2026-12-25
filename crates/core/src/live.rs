@@ -89,15 +89,6 @@ impl LiveCatalog {
         true
     }
 
-    pub(crate) fn bind(&mut self, id: &str, slot: usize) {
-        if let Some(value) = self.entries.get_mut(id) {
-            value.1 = slot;
-        }
-    }
-    pub(crate) fn retire(&mut self, id: &str) {
-        self.entries.remove(id);
-    }
-
     pub fn recent(&self, session: &str, now: i64, limit: usize) -> Vec<LivePick<'_>> {
         use std::cmp::Reverse;
         let mut groups = std::collections::HashMap::<&str, usize>::new();

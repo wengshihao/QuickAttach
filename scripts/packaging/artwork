@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+mkdir -p .build
+if [[ ! -x .build/artwork || scripts/packaging/Artwork.m -nt .build/artwork ]]; then
+  clang -fobjc-arc -O2 -framework AppKit scripts/packaging/Artwork.m -o .build/artwork
+fi
+exec .build/artwork "$@"

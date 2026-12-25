@@ -1,0 +1,9 @@
+#!/bin/bash
+# Compile the same Rust app delegate and native components with isolated fixtures.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export PATH="$HOME/.cargo/bin:$PATH" MACOSX_DEPLOYMENT_TARGET=14.0 QA_LAB="${1:?lab name}"
+output="${2:?output path}"
+cargo build --target-dir target/lab --locked --release -p quickattach --bin QuickAttach --features lab
+cp target/lab/release/QuickAttach "$output.next"
+mv -f "$output.next" "$output"

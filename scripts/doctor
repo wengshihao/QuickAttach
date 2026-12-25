@@ -6,8 +6,7 @@ uname -m
 xcode-select -p
 xcrun --sdk macosx --show-sdk-path
 xcrun --sdk macosx --show-sdk-version
-swift --version
-swift package --version
+clang --version
 if command -v rustup >/dev/null; then
   rustup toolchain list
   if rustup toolchain list | grep -q "^$(awk -F'"' '/channel/{print $2}' rust-toolchain.toml)-"; then
@@ -21,4 +20,4 @@ if security find-identity -p codesigning | grep -F '"QuickAttach Code Signing 20
 else
   echo "No maintainer identity. Use scripts/build --debug for local development."
 fi
-for f in Cargo.lock Package.resolved; do [[ ! -f $f ]] || echo "found $f"; done
+if [[ -f Cargo.lock ]]; then echo "found Cargo.lock"; fi
